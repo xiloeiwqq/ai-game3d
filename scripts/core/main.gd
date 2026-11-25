@@ -20,9 +20,9 @@ var hud: GameHUD
 var gameplay_active := false
 var last_description := ""
 var last_options: Dictionary = {}
-var last_demo_path := ""
 
 func _ready() -> void:
+	AppState.story_finished.connect(_finish_level)
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	llm_service = LLMWorldService.new()
 	add_child(llm_service)
@@ -40,24 +40,20 @@ func show_main_menu() -> void:
 	var screen := MAIN_MENU_SCENE.instantiate() as MainMenu
 	_set_screen(screen)
 	screen.set_api_status(llm_service.is_configured())
-	screen.create_requested.connect(func(): show_create_world(false))
-	screen.examples_requested.connect(func(): show_create_world(true))
+	screen.create_requested.connect(show_create_world)
 	screen.settings_requested.connect(show_settings)
 	screen.about_requested.connect(show_about)
 
-func show_create_world(focus_examples: bool = false) -> void:
+func show_create_world() -> void:
 	gameplay_active = false
 	_clear_world()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	menu_preview.set_active(true)
 	var screen := CREATE_WORLD_SCENE.instantiate() as CreateWorldScreen
 	_set_screen(screen)
-	screen.set_api_available(llm_service.is_configured())
-	if focus_examples:
-		screen.focus_examples()
+	screen.set_api_available(llm_service.is_configured(), llm_service.uses_generated_geometry())
 	screen.back_requested.connect(show_main_menu)
 	screen.generate_requested.connect(_on_generate_requested)
-	screen.demo_requested.connect(_on_demo_requested)
 
 func show_settings() -> void:
 	var screen := SETTINGS_SCENE.instantiate() as SettingsScreen
@@ -72,22 +68,14 @@ func show_about() -> void:
 func _on_generate_requested(description: String, options: Dictionary) -> void:
 	last_description = description
 	last_options = options.duplicate(true)
-	last_demo_path = ""
 	_start_generation_screen(description, str(options.get("mode", "offline")))
-	_run_generation.call_deferred()
-
-func _on_demo_requested(path: String, description: String) -> void:
-	last_description = description
-	last_options = {"mode": "demo"}
-	last_demo_path = path
-	_start_generation_screen(description, "demo")
 	_run_generation.call_deferred()
 
 func _start_generation_screen(description: String, mode: String) -> void:
 	var screen := GENERATION_SCENE.instantiate() as GenerationScreen
 	_set_screen(screen)
 	screen.begin(description.left(42), mode)
-	screen.back_requested.connect(func(): show_create_world(false))
+	screen.back_requested.connect(show_create_world)
 	screen.retry_requested.connect(_retry_generation)
 
 func _retry_generation() -> void:
@@ -102,18 +90,19 @@ func _run_generation() -> void:
 	var world: Dictionary = {}
 	generation.set_stage(0, "Анализируем твою идею и параметры...")
 	await get_tree().create_timer(0.18).timeout
-	if mode == "demo":
-		var loaded := SaveService.load_world(last_demo_path)
-		if not loaded.ok:
-			_generation_error(str(loaded.error))
-			return
-		world = loaded.world
-	elif mode == "ai":
+	if mode == "ai":
 		if not llm_service.is_configured():
 			_generation_error("AI API не настроен. Игра не подменяет AI заранее подготовленным уровнем: настройте API или выберите офлайн-алгоритм.")
 			return
 		generation.set_stage(0, "Подключение к LLM API • %s" % llm_service.model)
+		var update_status := func(status: String):
+			if is_instance_valid(generation) and generation == current_screen:
+				generation.set_stage(0, status)
+		llm_service.status_changed.connect(update_status)
 		var ai_result: Dictionary = await llm_service.generate_world(last_description, last_options)
+		llm_service.status_changed.disconnect(update_status)
+		if not is_instance_valid(generation) or generation != current_screen:
+			return
 		if not ai_result.ok:
 			AppLogger.error("AI generation failed: %s" % str(ai_result.error))
 			_generation_error(str(ai_result.error))
@@ -124,9 +113,9 @@ func _run_generation() -> void:
 	generation = current_screen as GenerationScreen
 	if generation == null:
 		return
-	generation.set_stage(1, "Каталог проверен • разрешённые resource_id подобраны")
+	generation.set_stage(1, "План мира получен")
 	await get_tree().create_timer(0.14).timeout
-	generation.set_stage(2, "Карта %d×%d • seed %d" % [int(world.map.width), int(world.map.depth), int(world.seed)])
+	generation.set_stage(2, "Карта %d×%d клеток" % [int(world.map.width), int(world.map.depth)])
 	await get_tree().create_timer(0.14).timeout
 	generation.set_stage(3, "Проверяем границы, пересечения и маршруты BFS...")
 	var validation := WorldValidator.validate(world)
@@ -169,13 +158,16 @@ func _show_hud() -> void:
 	_set_screen(hud)
 	hud.resume_requested.connect(_toggle_pause)
 	hud.menu_requested.connect(show_main_menu)
-	hud.new_world_requested.connect(func(): show_create_world(false))
+	hud.new_world_requested.connect(show_create_world)
 	if world_instance and world_instance.player:
+		hud.player = world_instance.player
+		hud.world_builder = world_instance
+		hud.dialogue_toggled.connect(func(opened): world_instance.player.set_control_enabled(not opened))
 		world_instance.player.interaction_hint_changed.connect(hud.set_interaction_hint)
 		world_instance.player.set_control_enabled(true)
 
 func _toggle_pause() -> void:
-	if not gameplay_active or hud == null:
+	if not gameplay_active or hud == null or hud.is_dialogue_open():
 		return
 	var paused := not hud.is_paused()
 	hud.set_pause(paused)
@@ -186,7 +178,12 @@ func _on_exit_reached() -> void:
 	if not gameplay_active:
 		return
 	if not AppState.can_exit():
-		AppState.toast_requested.emit("Сначала найди все три предмета!")
+		AppState.toast_requested.emit("Сначала собери оставшиеся предметы")
+		return
+	_finish_level()
+
+func _finish_level() -> void:
+	if not gameplay_active:
 		return
 	gameplay_active = false
 	var completion := AppState.finish_world()
@@ -197,7 +194,7 @@ func _on_exit_reached() -> void:
 	_set_screen(victory)
 	victory.set_result(str(AppState.current_world.get("world_name", "Мир")), completion)
 	victory.replay_requested.connect(_replay_world)
-	victory.new_world_requested.connect(func(): show_create_world(false))
+	victory.new_world_requested.connect(show_create_world)
 	victory.menu_requested.connect(show_main_menu)
 
 func _replay_world() -> void:

@@ -1,0 +1,79 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "stages",
+    "endings"
+  ],
+  "properties": {
+    "stages": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "objective",
+          "target",
+          "location",
+          "action",
+          "text"
+        ],
+        "properties": {
+          "objective": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 84
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36
+          },
+          "location": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "action": {
+            "enum": [
+              "talk",
+              "read",
+              "use"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        }
+      }
+    },
+    "endings": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "choice",
+          "result"
+        ],
+        "properties": {
+          "choice": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 55
+          },
+          "result": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 250
+          }
+        }
+      }
+    }
+  }
+}

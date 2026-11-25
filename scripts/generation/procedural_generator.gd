@@ -14,20 +14,24 @@ static func generate(description: String, options: Dictionary = {}) -> Dictionar
 	var size_id := str(options.get("size", "medium"))
 	var dimensions := {"small": 16, "medium": 22, "large": 30}
 	var side: int = dimensions.get(size_id, 22)
+	var bounds: Vector2i = options.get("dimensions", Vector2i(side, side))
+	var width := maxi(WorldValidator.MIN_MAP, bounds.x)
+	var depth := maxi(WorldValidator.MIN_MAP, bounds.y)
 	var seed_value := absi(description.hash())
 	seed_value = int((seed_value + int(options.get("seed_offset", 0))) % 2147483647)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var theme_data: Dictionary = THEME_DATA[theme]
 	var start := Vector2i(1, 1)
-	var targets: Array[Vector2i] = [Vector2i(4, side - 5), Vector2i(side / 2, side / 2), Vector2i(side - 5, 5)]
-	var exit_cell := Vector2i(side - 2, side - 3)
+	var targets: Array[Vector2i] = [Vector2i(4, depth - 5), Vector2i(width / 2, depth / 2), Vector2i(width - 5, 5)]
+	var exit_cell := Vector2i(width - 2, depth - 3)
 	var protected := _protected_routes(start, targets + [exit_cell])
 	var occupied: Dictionary = {}
 	for cell in [start] + targets + [exit_cell, exit_cell + Vector2i(0, 1)]:
 		occupied[cell] = true
 	var objects: Array = []
 	var density := str(options.get("density", "medium"))
+	side = maxi(width, depth)
 	var counts := {"low": int(side * 0.85), "medium": int(side * 1.35), "high": int(side * 2.0)}
 	var difficulty_bonus: int = int({"easy": 0, "normal": 5, "hard": 12}.get(str(options.get("difficulty", "normal")), 5))
 	var desired: int = mini(MAX_SAFE_OBJECTS(), int(counts.get(density, counts.medium)) + difficulty_bonus)
@@ -38,7 +42,7 @@ static func generate(description: String, options: Dictionary = {}) -> Dictionar
 		var resource_id: String = str(candidates[rng.randi_range(0, candidates.size() - 1)])
 		var rotation: int = ResourceCatalog.ROTATIONS[rng.randi_range(0, 3)]
 		var footprint := ResourceCatalog.footprint(resource_id, rotation)
-		var origin := Vector2i(rng.randi_range(1, side - footprint.x - 1), rng.randi_range(1, side - footprint.y - 1))
+		var origin := Vector2i(rng.randi_range(1, width - footprint.x - 1), rng.randi_range(1, depth - footprint.y - 1))
 		if not _can_place(origin, footprint, occupied, protected):
 			continue
 		objects.append({"resource_id": resource_id, "cell_x": origin.x, "cell_z": origin.y, "rotation": rotation})
@@ -56,7 +60,7 @@ static func generate(description: String, options: Dictionary = {}) -> Dictionar
 		"world_name": _world_name(description, str(theme_data.name)),
 		"theme_id": theme,
 		"seed": seed_value,
-		"map": {"width": side, "depth": side, "cell_size": 2.5},
+		"map": {"width": width, "depth": depth, "cell_size": 2.5},
 		"environment": {"floor_id": theme_data.floor, "sky_id": theme_data.sky, "lighting_id": theme_data.light},
 		"player_start": {"cell_x": start.x, "cell_z": start.y},
 		"objects": objects,
@@ -100,24 +104,22 @@ static func _world_name(description: String, fallback: String) -> String:
 		first = first.left(43) + "..."
 	return first.capitalize()
 
-static func _protected_routes(start: Vector2i, targets: Array) -> Dictionary:
-	var protected: Dictionary = {}
-	for target in targets:
-		var cursor := start
-		while cursor.x != target.x:
-			protected[cursor] = true
-			cursor.x += 1 if target.x > cursor.x else -1
-		while cursor.y != target.y:
-			protected[cursor] = true
-			cursor.y += 1 if target.y > cursor.y else -1
-		protected[target] = true
+static func _protected_routes(start: Vector2i, targets: Array) -> Array[Rect2i]:
+	var protected: Array[Rect2i] = []
+	for target: Vector2i in targets:
+		protected.append(Rect2i(mini(start.x, target.x), start.y, absi(target.x - start.x) + 1, 1))
+		protected.append(Rect2i(target.x, mini(start.y, target.y), 1, absi(target.y - start.y) + 1))
 	return protected
 
-static func _can_place(origin: Vector2i, footprint: Vector2i, occupied: Dictionary, protected: Dictionary) -> bool:
+static func _can_place(origin: Vector2i, footprint: Vector2i, occupied: Dictionary, protected: Array[Rect2i]) -> bool:
+	var area := Rect2i(origin, footprint)
+	for route in protected:
+		if route.intersects(area):
+			return false
 	for x in range(origin.x, origin.x + footprint.x):
 		for z in range(origin.y, origin.y + footprint.y):
 			var cell := Vector2i(x, z)
-			if occupied.has(cell) or protected.has(cell):
+			if occupied.has(cell):
 				return false
 	return true
 

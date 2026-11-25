@@ -12,7 +12,7 @@
     "seed": {"type":"integer","minimum":0,"maximum":2147483647},
     "map": {
       "type":"object","additionalProperties":false,"required":["width","depth","cell_size"],
-      "properties":{"width":{"type":"integer","minimum":12,"maximum":40},"depth":{"type":"integer","minimum":12,"maximum":40},"cell_size":{"type":"number","minimum":2.0,"maximum":4.0}}
+      "properties":{"width":{"type":"integer","minimum":12},"depth":{"type":"integer","minimum":12},"cell_size":{"type":"number","minimum":2.0,"maximum":4.0}}
     },
     "environment": {
       "type":"object","additionalProperties":false,"required":["floor_id","sky_id","lighting_id"],

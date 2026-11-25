@@ -36,6 +36,7 @@ func _run_all() -> void:
 	_test_validator_failures(demos[0])
 	_test_validator_repair(demos[0])
 	_test_llm_response_parser()
+	_test_generated_plan()
 	_test_game_rules(demos[0])
 	_test_save_and_load(demos[0])
 	_test_logging()
@@ -119,6 +120,8 @@ func _test_validator_failures(baseline: Dictionary) -> void:
 	var extra_placement_result := WorldValidator.validate(extra_placement)
 	_check(not extra_placement_result.valid and _contains_text(extra_placement_result.errors, "неожиданное поле"), "Строгая схема отклоняет дополнительное поле объекта")
 
+	var offline_large := ProceduralGenerator.generate("Большой лес", {"dimensions": Vector2i(512, 256)})
+	_check(offline_large.map.width == 512 and offline_large.map.depth == 256 and WorldValidator.validate(offline_large).valid, "Офлайн-карта поддерживает свой прямоугольный размер")
 	var oversized_seed := baseline.duplicate(true)
 	oversized_seed.seed = 2147483648
 	_check(not WorldValidator.validate(oversized_seed).valid, "Валидатор ограничивает seed диапазоном int32 схемы")
@@ -187,7 +190,62 @@ func _test_llm_response_parser() -> void:
 	_check(service.is_configured(), "Локальный OpenAI-compatible API разрешён")
 	var prompt := service._build_prompt("Лес с кристаллами", {}, "", "")
 	_check("tree_01" in prompt and "crystal_blue" in prompt and "portal_exit" in prompt, "LLM получает белые списки разрешённых ID")
+	service.api_url = "http://127.0.0.1:11434/api/chat"
+	var schema := service._local_world_schema()
+	var properties: Dictionary = schema.get("properties", {})
+	var forms: Dictionary = properties.get("forms", {})
+	_check(forms.get("minItems") is int and forms.get("maxItems") is int, "Ollama получает целочисленные ограничения JSON-схемы")
+	_check(not properties.has("theme_id") and forms.has("items"), "Локальная схема задаёт геометрию без списка тем")
+	var local_prompt := service._build_prompt("Вокзал под куполом", {}, "", "")
+	_check("Вокзал под куполом" in local_prompt and "tree_01" not in local_prompt, "Локальная модель получает описание без каталога готовых объектов")
 	service.queue_free()
+
+func _test_generated_plan() -> void:
+	var world := {
+		"schema_version": "2.0", "world_name": "Канал",
+		"map": {"width": 18, "depth": 12, "cell_size": 2.5},
+		"environment": {"ground": "#285047", "sky": "#56B1EE", "light": "#EDE4AB", "fog": 0.008, "sun": 0.9},
+		"player_start": {"x": 1, "z": 6},
+		"forms": [{"shape": "box", "x": 7, "z": 0, "w": 2, "d": 12, "h": 5.5, "y": 0.0, "color": "#423A55", "solid": true}],
+		"collectibles": [{"x": 5, "z": 10, "color": "#EDC028"}],
+		"exit": {"x": 14, "z": 6, "color": "#63DBCD"}
+	}
+	_check(not WorldValidator.validate(world).valid, "Непроходимая цель в сгенерированном плане отклоняется")
+	_check(GeneratedWorldPlan.prepare(world).valid and int(world.exit.x) == 6 and int(world.exit.z) == 6, "Выход переносится к ближайшей проходимой точке")
+	var large := world.duplicate(true)
+	large.map.width = 100000
+	large.map.depth = 80000
+	large.forms[0].x = 50000
+	large.forms[0].d = 80000
+	large.exit.x = 99999
+	large.exit.z = 70000
+	_check(not GeneratedWorldPlan.validate(large).valid, "Стена разделяет две части большой карты")
+	_check(GeneratedWorldPlan.prepare(large).valid and large.exit.x == 49999 and large.exit.z == 70000, "Перенос цели на карте 100000 × 80000 учитывает границы стены")
+	world.forms[0].shape = "res://bad"
+	_check(not WorldValidator.validate(world).valid, "Локальная схема отклоняет неизвестную форму")
+	world.forms[0].shape = "box"
+	world.collectibles = []
+	AppState.begin_world(world, "", "ai")
+	_check(AppState.can_exit(), "Выход без предметов открыт со старта")
+	world.exit = null
+	AppState.begin_world(world, "", "ai")
+	_check(WorldValidator.validate(world).valid and not AppState.can_exit(), "Свободное исследование допускает мир без выхода")
+	var campaign := world.duplicate(true)
+	campaign.environment.fog = 0.08
+	campaign.forms[0].y = 3.0
+	campaign.forms.append({"shape": "box", "x": 7, "z": 0, "w": 2, "d": 12, "h": 0.5, "y": 5.5, "color": "#423A55", "solid": true})
+	campaign.story = {"stages": [{"action": "talk", "target": "Сестра", "location": "Обсерватория", "objective": "Найди сестру", "text": "Я ждала тебя."}], "endings": [{"choice": "Вернуть рассвет", "result": "Часы снова идут."}]}
+	campaign.story_points = [{"x": 14, "z": 6}]
+	_check(GeneratedWorldPlan.prepare(campaign).valid and campaign.forms[0].y == 0.0 and campaign.forms[1].y == 5.5, "Отдельные формы заземляются, детали на опоре сохраняют высоту")
+	_check(is_equal_approx(campaign.environment.fog, 0.04), "Туман модели приводится к диапазону рендера")
+	_check(campaign.story_points[0].x == 6, "Сюжетный персонаж размещается на проходимой стороне стены")
+	AppState.begin_world(campaign, "", "ai")
+	_check("Найди сестру" in AppState.objective_text(), "HUD получает сюжетную цель из плана")
+	AppState.advance_story()
+	_check(not AppState.story_completed(), "Сюжет ждёт выбора концовки")
+	AppState.advance_story(0)
+	_check(AppState.story_completed() and AppState.story_ending == "Часы снова идут.", "Выбор завершает сюжет заданной концовкой")
+	AppState.clear_world()
 
 func _test_game_rules(baseline: Dictionary) -> void:
 	var rules := GameRules.new()
@@ -316,19 +374,25 @@ func _test_ui_scenes() -> void:
 			await get_tree().process_frame
 			var viewport_size: Vector2 = screen.get_viewport_rect().size
 			var generate := screen.find_child("GenerateButton", true, false) as Button
-			var demos: Array[Node] = screen.find_children("DemoButton*", "Button", true, false)
 			_check(generate != null, "Кнопка генерации существует в адаптивном конструкторе")
-			_check(demos.size() == 5, "Все пять кнопок демо созданы")
+			var constructor := screen as CreateWorldScreen
+			constructor.set_api_available(true, true)
+			_check(not constructor.theme_controls.visible, "В локальном режиме отсутствует выбор готовой темы")
+			constructor.size_select.select(3)
+			constructor.size_select.item_selected.emit(3)
+			constructor.dimensions_edit.text = "512 × 256"
+			constructor.description_edit.text = "Каменный город на склоне"
+			var submitted: Array = []
+			constructor.generate_requested.connect(func(_description, options): submitted.append(options))
+			constructor._submit()
+			_check(submitted.size() == 1 and submitted[0].dimensions == Vector2i(512, 256), "Конструктор передаёт точные размеры локальной модели")
+			constructor.size_select.select(1)
+			constructor.mode_select.select(1)
+			constructor.mode_select.item_selected.emit(1)
+			_check(constructor.theme_controls.visible, "Офлайн-алгоритм сохраняет выбор темы")
+			await get_tree().process_frame
 			if generate:
 				_check(_control_inside_viewport(generate, viewport_size), "Кнопка «СГЕНЕРИРОВАТЬ МИР» видна при 1280×720", "rect=%s viewport=%s" % [str(generate.get_global_rect()), str(viewport_size)])
-			for index in demos.size():
-				var demo_button := demos[index] as Button
-				_check(_control_inside_viewport(demo_button, viewport_size), "Кнопка демо %d видна при 1280×720" % (index + 1), "rect=%s viewport=%s" % [str(demo_button.get_global_rect()), str(viewport_size)])
-			for first_index in demos.size():
-				for second_index in range(first_index + 1, demos.size()):
-					var first_button := demos[first_index] as Button
-					var second_button := demos[second_index] as Button
-					_check(not first_button.get_global_rect().intersects(second_button.get_global_rect()), "Кнопки демо %d и %d не перекрываются" % [first_index + 1, second_index + 1])
 			var narrow_viewport := SubViewport.new()
 			narrow_viewport.size = Vector2i(900, 600)
 			narrow_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -338,20 +402,12 @@ func _test_ui_scenes() -> void:
 			await get_tree().process_frame
 			await get_tree().process_frame
 			var narrow_generate := narrow_screen.find_child("GenerateButton", true, false) as Button
-			var narrow_demos: Array[Node] = narrow_screen.find_children("DemoButton*", "Button", true, false)
 			_check(narrow_screen.main_layout.vertical, "При узком окне панели перестраиваются вертикально")
 			_check(_control_inside_viewport_horizontally(narrow_generate, Vector2(900, 600)), "Кнопка генерации не обрезается по горизонтали при 900×600")
-			for demo_node in narrow_demos:
-				_check(_control_inside_viewport_horizontally(demo_node as Control, Vector2(900, 600)), "Кнопка демо не обрезается по горизонтали при 900×600")
 			narrow_screen.page_scroll.ensure_control_visible(narrow_generate)
 			await get_tree().process_frame
 			await get_tree().process_frame
 			_check(_control_inside_viewport(narrow_generate, Vector2(900, 600)), "Кнопка генерации доступна через прокрутку при 900×600")
-			var first_narrow_demo := narrow_demos[0] as Button
-			narrow_screen.page_scroll.ensure_control_visible(first_narrow_demo)
-			await get_tree().process_frame
-			await get_tree().process_frame
-			_check(_control_inside_viewport(first_narrow_demo, Vector2(900, 600)), "Демо-кнопки доступны через прокрутку при 900×600")
 			narrow_viewport.queue_free()
 			await get_tree().process_frame
 		screen.queue_free()

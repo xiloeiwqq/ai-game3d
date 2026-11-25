@@ -2,7 +2,6 @@ class_name MainMenu
 extends Control
 
 signal create_requested
-signal examples_requested
 signal settings_requested
 signal about_requested
 
@@ -57,9 +56,6 @@ func _ready() -> void:
 	create_button.add_theme_stylebox_override("hover", UIFactory.style(Color("167e97"), 11, Color.WHITE, 2))
 	create_button.pressed.connect(func(): create_requested.emit())
 	buttons.add_child(create_button)
-	var examples := UIFactory.button("ПРИМЕРЫ МИРОВ")
-	examples.pressed.connect(func(): examples_requested.emit())
-	buttons.add_child(examples)
 	var settings := UIFactory.button("НАСТРОЙКИ")
 	settings.pressed.connect(func(): settings_requested.emit())
 	buttons.add_child(settings)

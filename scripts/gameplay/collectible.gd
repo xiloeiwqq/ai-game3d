@@ -9,11 +9,11 @@ var was_collected := false
 var base_y := 0.0
 var phase := 0.0
 
-func configure(id: String, id_suffix: String) -> void:
+func configure(id: String, id_suffix: String, tint := Color.TRANSPARENT) -> void:
 	resource_id = id
 	unique_id = "%s_%s" % [id, id_suffix]
 	name = "Collectible_%s" % unique_id
-	VisualFactory.build_collectible(self, id)
+	VisualFactory.build_collectible(self, id, tint)
 	var shape := SphereShape3D.new()
 	shape.radius = 0.75
 	var collision := CollisionShape3D.new()
@@ -49,7 +49,7 @@ func attempt_collect() -> bool:
 	if not AppState.collect(unique_id):
 		return false
 	was_collected = true
-	monitoring = false
+	set_deferred("monitoring", false)
 	collected.emit(unique_id)
 	var audio := get_node_or_null("CollectSound") as AudioStreamPlayer3D
 	if audio:

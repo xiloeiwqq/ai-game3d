@@ -4,6 +4,7 @@ extends Control
 signal resume_requested
 signal menu_requested
 signal new_world_requested
+signal dialogue_toggled(opened: bool)
 
 var count_label: Label
 var timer_label: Label
@@ -12,6 +13,11 @@ var toast_label: Label
 var pause_overlay: Control
 var world_name_label: Label
 var mode_label: Label
+var objective_label: Label
+var dialogue_overlay: Control
+var guide: Label
+var player: FPSPlayer
+var world_builder: WorldBuilder
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -20,7 +26,9 @@ func _ready() -> void:
 	_build_pause()
 	AppState.collection_changed.connect(_on_collection_changed)
 	AppState.toast_requested.connect(show_toast)
-	_on_collection_changed(AppState.collected_ids.size(), AppState.REQUIRED_COLLECTIBLES)
+	AppState.story_opened.connect(_open_dialogue)
+	AppState.story_changed.connect(_update_objective)
+	_on_collection_changed(AppState.collected_ids.size(), AppState.required_collectibles())
 
 func _build_hud() -> void:
 	var top_margin := UIFactory.make_margin(24, 20, 24, 0)
@@ -35,7 +43,13 @@ func _build_hud() -> void:
 	objective_panel.add_child(objective_box)
 	world_name_label = UIFactory.label(str(AppState.current_world.get("world_name", "Неизвестный мир")), 19, Color.WHITE)
 	objective_box.add_child(world_name_label)
-	objective_box.add_child(UIFactory.label("Найди три предмета и доберись до выхода", 14, UIFactory.MUTED))
+	objective_label = UIFactory.label(AppState.objective_text(), 14, UIFactory.MUTED)
+	objective_label.custom_minimum_size.x = 410
+	objective_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	objective_box.add_child(objective_label)
+	if AppState.has_story():
+		guide = UIFactory.label("", 14, UIFactory.CYAN)
+		objective_box.add_child(guide)
 	var fill := Control.new()
 	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(fill)
@@ -45,7 +59,7 @@ func _build_hud() -> void:
 	var stats := HBoxContainer.new()
 	stats.add_theme_constant_override("separation", 18)
 	stats_panel.add_child(stats)
-	count_label = UIFactory.label("◆  0 / 3", 19, UIFactory.CYAN)
+	count_label = UIFactory.label("", 19, UIFactory.CYAN)
 	stats.add_child(count_label)
 	timer_label = UIFactory.label("◷  00:00", 17, UIFactory.MUTED)
 	stats.add_child(timer_label)
@@ -60,7 +74,7 @@ func _build_hud() -> void:
 	var bottom_fill := Control.new()
 	bottom_fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(bottom_fill)
-	bottom.add_child(UIFactory.label("WASD ДВИЖЕНИЕ  •  SHIFT БЕГ  •  SPACE ПРЫЖОК  •  ESC ПАУЗА", 12, UIFactory.MUTED))
+	bottom.add_child(UIFactory.label("WASD ДВИЖЕНИЕ  •  SHIFT БЕГ  •  SPACE ПРЫЖОК  •  E ДЕЙСТВИЕ  •  ESC ПАУЗА", 12, UIFactory.MUTED))
 	var center := CenterContainer.new()
 	UIFactory.full_rect(center)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -121,6 +135,53 @@ func _build_pause() -> void:
 	menu.pressed.connect(func(): menu_requested.emit())
 	box.add_child(menu)
 
+func _update_objective() -> void:
+	objective_label.text = AppState.objective_text()
+
+func is_dialogue_open() -> bool:
+	return is_instance_valid(dialogue_overlay)
+
+func _open_dialogue(stage: Dictionary) -> void:
+	if is_dialogue_open() or is_paused():
+		return
+	dialogue_overlay = Control.new()
+	UIFactory.full_rect(dialogue_overlay)
+	add_child(dialogue_overlay)
+	UIFactory.overlay(dialogue_overlay, 0.65)
+	var center := CenterContainer.new()
+	UIFactory.full_rect(center)
+	dialogue_overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size.x = 560
+	center.add_child(panel)
+	var margin := UIFactory.make_margin(28, 24, 28, 24)
+	panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	margin.add_child(box)
+	box.add_child(UIFactory.label(str(stage.target).capitalize(), 24, UIFactory.CYAN))
+	var line := UIFactory.label(stage.text, 19, Color.WHITE)
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(line)
+	var story: Dictionary = AppState.current_world.story
+	if AppState.story_step == story.stages.size() - 1 and not story.endings.is_empty():
+		for index in story.endings.size():
+			var button := UIFactory.button(story.endings[index].choice, 46)
+			button.pressed.connect(_resolve_dialogue.bind(index))
+			box.add_child(button)
+	else:
+		var button := UIFactory.button("ПРОДОЛЖИТЬ", 46)
+		button.pressed.connect(_resolve_dialogue.bind(-1))
+		box.add_child(button)
+	dialogue_toggled.emit(true)
+
+func _resolve_dialogue(choice: int) -> void:
+	var overlay := dialogue_overlay
+	dialogue_overlay = null
+	overlay.queue_free()
+	dialogue_toggled.emit(false)
+	AppState.advance_story(choice)
+
 func set_pause(value: bool) -> void:
 	pause_overlay.visible = value
 
@@ -144,9 +205,20 @@ func show_toast(text: String) -> void:
 
 func _on_collection_changed(current: int, total: int) -> void:
 	if count_label:
+		count_label.visible = total > 0
 		count_label.text = "◆  %d / %d" % [current, total]
 		count_label.add_theme_color_override("font_color", UIFactory.SUCCESS if current >= total else UIFactory.CYAN)
 
 func _process(_delta: float) -> void:
+	if guide and is_instance_valid(player) and is_instance_valid(world_builder) and not AppState.story_completed():
+		var target := world_builder.story_position(AppState.story_step)
+		var offset := target - player.global_position
+		var local := player.global_basis.inverse() * offset
+		var direction := "впереди"
+		if local.z > absf(local.x):
+			direction = "сзади"
+		elif absf(local.x) > absf(local.z):
+			direction = "справа" if local.x > 0 else "слева"
+		guide.text = "%s · %.0f м" % [direction, Vector2(offset.x, offset.z).length()]
 	if timer_label and not pause_overlay.visible:
 		timer_label.text = "◷  %s" % UIFactory.format_time(AppState.elapsed_seconds())

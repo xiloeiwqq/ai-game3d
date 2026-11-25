@@ -36,15 +36,22 @@ func _ready() -> void:
 	world_label = UIFactory.label("", 20, UIFactory.CYAN)
 	world_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(world_label)
+	if not AppState.story_ending.is_empty():
+		var ending := UIFactory.label(AppState.story_ending, 19, Color.WHITE)
+		ending.custom_minimum_size.x = 480
+		ending.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(ending)
 	var divider := HSeparator.new()
 	box.add_child(divider)
 	var stats := HBoxContainer.new()
 	stats.alignment = BoxContainer.ALIGNMENT_CENTER
 	stats.add_theme_constant_override("separation", 42)
 	box.add_child(stats)
-	var found := UIFactory.label("АРТЕФАКТЫ\n3 / 3", 18, UIFactory.SUCCESS)
-	found.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	stats.add_child(found)
+	var total := AppState.required_collectibles()
+	if total > 0:
+		var found := UIFactory.label("ПРЕДМЕТЫ\n%d / %d" % [AppState.collected_ids.size(), total], 18, UIFactory.SUCCESS)
+		found.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		stats.add_child(found)
 	time_label = UIFactory.label("ВРЕМЯ\n00:00", 18, UIFactory.SUCCESS)
 	time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stats.add_child(time_label)

@@ -2,7 +2,7 @@ class_name WorldValidator
 extends RefCounted
 
 const MIN_MAP := 12
-const MAX_MAP := 40
+const MAX_MAP := 2147483647 # Vector2i coordinate range
 const MAX_OBJECTS := 140
 const REQUIRED_KEYS := ["schema_version", "world_name", "theme_id", "seed", "map", "environment", "player_start", "objects", "collectibles", "exit"]
 
@@ -11,6 +11,8 @@ static func validate(world) -> Dictionary:
 	var warnings: Array[String] = []
 	if typeof(world) != TYPE_DICTIONARY:
 		return {"valid": false, "errors": ["Корень JSON должен быть объектом."], "warnings": []}
+	if world.get("schema_version") == GeneratedWorldPlan.VERSION:
+		return GeneratedWorldPlan.validate(world)
 	for key in REQUIRED_KEYS:
 		if not world.has(key):
 			errors.append("Отсутствует обязательное поле: %s" % key)
@@ -70,21 +72,32 @@ static func validate(world) -> Dictionary:
 	if occupied.has(start) or blocked.has(start):
 		errors.append("Стартовая позиция пересекается с объектом.")
 	if errors.is_empty():
-		var reachable := GridPathfinder.reachable(width, depth, blocked, start)
+		var obstacles: Array[Rect2i] = []
+		for placement in world.objects:
+			if ResourceCatalog.is_blocking(placement.resource_id):
+				obstacles.append(Rect2i(_cell(placement), ResourceCatalog.footprint(placement.resource_id, int(placement.rotation))))
+		var navigation := GeneratedWorldPlan.Navigation.new(width, depth, obstacles)
+		var reachable := navigation.reachable(start)
 		for index in world.collectibles.size():
 			var target := _cell(world.collectibles[index])
-			if not reachable.has(target):
+			if not reachable.has(navigation.region_of(target)):
 				errors.append("Предмет %d недоступен от точки старта." % (index + 1))
 		var exit_cell := _cell(world.exit)
-		if not reachable.has(exit_cell):
+		if not reachable.has(navigation.region_of(exit_cell)):
 			errors.append("Выход недоступен от точки старта.")
-		var free_ratio := float(reachable.size()) / float(width * depth)
+		var area := 0
+		for region: Vector2i in reachable:
+			area += int(navigation.xs[region.x + 1] - navigation.xs[region.x]) * int(navigation.zs[region.y + 1] - navigation.zs[region.y])
+		var free_ratio := float(area) / float(width * depth)
 		if free_ratio < 0.35:
 			warnings.append("Доступно менее 35%% карты; уровень может ощущаться тесным.")
 	return {"valid": errors.is_empty(), "errors": errors, "warnings": warnings, "blocked": blocked}
 
 static func validate_and_repair(input_world: Dictionary, max_repairs: int = 16) -> Dictionary:
 	var world := input_world.duplicate(true)
+	if world.get("schema_version") == GeneratedWorldPlan.VERSION:
+		var generated := GeneratedWorldPlan.prepare(world)
+		return {"valid": generated.valid, "world": world, "errors": generated.errors, "repairs": []}
 	var repairs: Array[String] = []
 	if typeof(world.get("map")) != TYPE_DICTIONARY:
 		return {"valid": false, "world": world, "errors": ["Невозможно исправить: отсутствует map."], "repairs": repairs}

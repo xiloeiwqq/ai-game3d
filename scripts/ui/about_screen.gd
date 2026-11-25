@@ -26,7 +26,7 @@ func _ready() -> void:
 	grid.add_theme_constant_override("h_separation", 24)
 	grid.add_theme_constant_override("v_separation", 12)
 	box.add_child(grid)
-	for item in [["◈  ДВА РЕЖИМА", "Реальный LLM API или честный офлайн-алгоритм"], ["◇  БЕЗОПАСНОСТЬ", "Белый список ресурсов; никакого исполнения кода"], ["◆  ПРОХОДИМОСТЬ", "Сетка занятости и BFS ко всем целям"], ["▣  ВОСПРОИЗВОДИМОСТЬ", "Seed, версия каталога и сохранённый JSON"], ["✦  3D-КАТАЛОГ", "Процедурные модели, материалы и физические габариты"], ["⌁  ЦЕЛЬ", "Найди 3 артефакта и активируй выход"]]:
+	for item in [["◈  ДВА РЕЖИМА", "Реальный LLM API или честный офлайн-алгоритм"], ["◇  БЕЗОПАСНОСТЬ", "Проверяемый план мира в JSON"], ["◆  ПРОХОДИМОСТЬ", "Сетка занятости и BFS ко всем целям"], ["▣  ВОСПРОИЗВОДИМОСТЬ", "Сохранённый план мира в JSON"], ["✦  3D-ГЕОМЕТРИЯ", "Меши, материалы и коллайдеры по плану"], ["⌁  ЦЕЛЬ", "Исследование или цель из описания"]]:
 		var left := UIFactory.label(str(item[0]), 16, UIFactory.CYAN)
 		left.custom_minimum_size.x = 210
 		grid.add_child(left)
@@ -36,7 +36,7 @@ func _ready() -> void:
 	var controls := UIFactory.label("УПРАВЛЕНИЕ\nWASD — движение  •  мышь — обзор  •  Space — прыжок  •  Shift — бег  •  Esc — пауза", 15, UIFactory.MUTED)
 	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(controls)
-	var tech := UIFactory.label("Godot 4.7 • GDScript • JSON 1.0 • OpenAI-compatible HTTP API", 13, UIFactory.MUTED)
+	var tech := UIFactory.label("Godot 4.7 • GDScript • JSON • OLLAMA • OPENAI-COMPATIBLE API", 13, UIFactory.MUTED)
 	tech.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(tech)
 	var back := UIFactory.button("НАЗАД", 52)

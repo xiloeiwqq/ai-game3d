@@ -26,6 +26,16 @@ static func add_box(parent: Node3D, size: Vector3, position: Vector3, color: Col
 	parent.add_child(instance)
 	return instance
 
+static func add_capsule(parent: Node3D, radius: float, height: float, position: Vector3, color: Color) -> void:
+	var mesh := CapsuleMesh.new()
+	mesh.radius = radius
+	mesh.height = height
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.position = position
+	instance.material_override = material(color)
+	parent.add_child(instance)
+
 static func add_cylinder(parent: Node3D, top_radius: float, bottom_radius: float, height: float, position: Vector3, color: Color, metallic := 0.0, emission := 0.0) -> MeshInstance3D:
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = top_radius
@@ -105,14 +115,16 @@ static func build_object(parent: Node3D, resource_id: String) -> void:
 		"crystal_cluster": _crystal_cluster(parent)
 		_: _rock(parent, false)
 
-static func build_collectible(parent: Node3D, resource_id: String) -> MeshInstance3D:
-	var color := Color.from_string(str(ResourceCatalog.get_resource(resource_id).get("color", "48cfff")), Color.CYAN)
+static func build_collectible(parent: Node3D, resource_id: String, tint := Color.TRANSPARENT) -> MeshInstance3D:
+	var color := tint if tint.a > 0.0 else Color.from_string(str(ResourceCatalog.get_resource(resource_id).get("color", "48cfff")), Color.CYAN)
 	var pivot := Node3D.new()
 	pivot.name = "FloatingVisual"
 	pivot.position.y = 1.05
 	parent.add_child(pivot)
 	var core: MeshInstance3D
-	if resource_id == "artifact_gold":
+	if resource_id == "generated":
+		core = add_sphere(pivot, 0.22, Vector3.ZERO, color, Vector3(0.8, 1.35, 0.8), 3.0)
+	elif resource_id == "artifact_gold":
 		core = add_torus(pivot, 0.14, 0.34, Vector3.ZERO, color, Vector3(PI / 2.0, 0, 0), 3.0)
 		add_sphere(pivot, 0.13, Vector3.ZERO, Color(1.0, 0.94, 0.5), Vector3.ONE, 4.0)
 	elif resource_id == "energy_cell":
