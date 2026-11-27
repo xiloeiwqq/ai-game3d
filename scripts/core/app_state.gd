@@ -5,6 +5,7 @@ signal toast_requested(message: String)
 signal exit_activation_changed(active: bool)
 signal world_reset
 signal story_opened(stage: Dictionary)
+signal discovery_opened(entry: Dictionary)
 signal story_changed
 signal story_finished
 

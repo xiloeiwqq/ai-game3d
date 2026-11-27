@@ -9,11 +9,20 @@ var was_collected := false
 var base_y := 0.0
 var phase := 0.0
 
-func configure(id: String, id_suffix: String, tint := Color.TRANSPARENT) -> void:
+func configure(id: String, id_suffix: String, tint := Color.TRANSPARENT, label := "") -> void:
 	resource_id = id
 	unique_id = "%s_%s" % [id, id_suffix]
 	name = "Collectible_%s" % unique_id
 	VisualFactory.build_collectible(self, id, tint)
+	if not label.is_empty():
+		var caption := Label3D.new()
+		caption.text = label
+		caption.position.y = 1.74
+		caption.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		caption.font_size = 40
+		caption.pixel_size = 0.003
+		caption.visibility_range_end = 8.0
+		add_child(caption)
 	var shape := SphereShape3D.new()
 	shape.radius = 0.75
 	var collision := CollisionShape3D.new()

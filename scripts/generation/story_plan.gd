@@ -17,6 +17,20 @@ static func is_valid(story: Variant) -> bool:
 			return false
 	return true
 
+static func combine_consecutive_conversations(story: Dictionary) -> void:
+	var stages: Array[Dictionary] = []
+	for stage in story.stages:
+		if not stages.is_empty() and stage.action == "talk":
+			var previous := stages[-1]
+			if previous.action == "talk" and previous.target.strip_edges().to_lower() == stage.target.strip_edges().to_lower():
+				var combined := "%s\n%s" % [previous.text, stage.text]
+				if combined.length() <= 300:
+					previous.text = combined
+					previous.location = stage.location
+					continue
+		stages.append(stage)
+	story.stages = stages
+
 static func _text(entry: Dictionary, key: String, limit: int) -> bool:
 	var value = entry.get(key)
 	return value is String and not value.strip_edges().is_empty() and value.length() <= limit

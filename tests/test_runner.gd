@@ -16,6 +16,8 @@ const THEME_DESCRIPTIONS := {
 	"ice_cave": "Создай ледяную пещеру со снегом, кристаллами и ледяными шпилями."
 }
 
+const StoryTarget := preload("res://scripts/gameplay/story_target.gd")
+
 var _passed := 0
 var _failed := 0
 var _results: Array[Dictionary] = []
@@ -37,11 +39,14 @@ func _run_all() -> void:
 	_test_validator_repair(demos[0])
 	_test_llm_response_parser()
 	_test_generated_plan()
+	_test_interiors()
+	_test_prompt_requirements()
 	_test_game_rules(demos[0])
 	_test_save_and_load(demos[0])
 	_test_logging()
 	_test_player_contract()
 	await _test_player_physics()
+	await _test_generated_architecture_physics()
 	await _test_ui_scenes()
 	await _test_world_builds(demos)
 	_finish()
@@ -247,6 +252,54 @@ func _test_generated_plan() -> void:
 	_check(AppState.story_completed() and AppState.story_ending == "Часы снова идут.", "Выбор завершает сюжет заданной концовкой")
 	AppState.clear_world()
 
+func _test_interiors() -> void:
+	var house := {"shape": "building", "x": 4, "z": 3, "w": 5, "d": 6, "h": 3.3, "y": 0.0, "color": "#586670", "solid": true,
+		"interior": {"entrance": "south", "layout": "rooms", "furnishing": "archive"}}
+	var world := {
+		"schema_version": "2.0", "world_name": "Архив",
+		"map": {"width": 17, "depth": 13, "cell_size": 2.5},
+		"environment": {"ground": "#375048", "sky": "#66AEDD", "light": "#EDDDB0", "fog": 0.008, "sun": 0.9},
+		"player_start": {"x": 6, "z": 10}, "forms": [house], "collectibles": [], "exit": null,
+		"discoveries": [{"x": 6, "z": 4, "title": "Письмо", "text": "Смотритель оставил ключ у себя."}]
+	}
+	_check(GeneratedWorldPlan.validate(world).valid, "Находка в дальней комнате доступна через вход и перегородку")
+	var blocked := world.duplicate(true)
+	blocked.forms.append({"shape": "box", "x": 6, "z": 6, "w": 1, "d": 1, "h": 3.3, "y": 0.0, "color": "#586670", "solid": true})
+	_check(not GeneratedWorldPlan.prepare(blocked).valid and blocked.discoveries[0].z == 4, "Блокированный проход отклоняется без переноса находки на улицу")
+	var misplaced := world.duplicate(true)
+	misplaced.discoveries[0].x = 14
+	misplaced.discoveries[0].z = 10
+	misplaced.discoveries[0].room = "back"
+	_check(not GeneratedWorldPlan.validate(misplaced).valid, "Находка на улице вне комнаты отклоняется")
+	_check(GeneratedWorldPlan.prepare(misplaced).valid and misplaced.discoveries[0].z <= 5, "Координаты находки исправляются внутри дальней комнаты")
+	var other_side := world.duplicate(true)
+	other_side.forms[0].interior.entrance = "west"
+	other_side.discoveries[0].x = 7
+	_check(GeneratedWorldPlan.validate(other_side).valid, "Вход на западной стене меняет направление перегородки")
+	var edge := world.duplicate(true)
+	edge.forms[0].d = 10
+	edge.player_start.x = 2
+	_check(GeneratedWorldPlan.prepare(edge).valid and edge.forms[0].d == 9, "У входа на границе карты остаётся свободная клетка снаружи")
+	var Requirements := preload("res://scripts/generation/world_requirements.gd")
+	var obstructed := world.duplicate(true)
+	obstructed.forms.append({"shape": "box", "surface": "stone", "x": 0, "z": 0, "w": 17, "d": 13, "h": 3.3, "y": 0.0, "color": "#586670", "solid": true})
+	var primary := Requirements.apply(obstructed, Requirements.read("Архив, в который можно зайти с юга. Игрок начинает на улице."), true)
+	_check(GeneratedWorldPlan.prepare(obstructed, primary).valid and not obstructed.forms[-1].solid and obstructed.discoveries[0].z == 4, "Форма на всю карту не перекрывает вход, комнаты и запрошенную находку")
+
+func _test_prompt_requirements() -> void:
+	var Requirements := preload("res://scripts/generation/world_requirements.gd")
+	var rules := Requirements.read("Без сюжета, предметов и выхода. В архив можно зайти с севера. Внутри две комнаты. Игрок начинает на улице, записка в дальней комнате.")
+	_check(rules.get("entrance") == "north" and rules.get("layout") == "rooms" and rules.get("discovery_room") == "back" and rules.get("collectible_count") == 0 and rules.get("exit") == false, "Явные ограничения извлекаются из русского описания")
+	var tiny := {"shape": "building", "surface": "stone", "x": 0, "z": 0, "w": 1, "d": 2, "h": 2.0, "y": 0.0, "solid": true, "color": "#677389"}
+	var world := {"map": {"width": 15, "depth": 12}, "forms": [tiny], "player_start": {"x": 1, "z": 2}, "discoveries": [{"room": "front"}]}
+	Requirements.apply(world, rules, true)
+	_check(tiny.interior.entrance == "north" and tiny.d >= 5 and tiny.w >= 3 and tiny.z >= 1 and tiny.h >= 2.65 and world.player_start.z == 0 and world.discoveries[0].room == "back", "Архив сохраняет северный вход, размер двух комнат и уличный старт")
+	var water := {"shape": "building", "surface": "water", "x": 0, "z": 0, "w": 16, "d": 16, "h": 0.3, "color": "#4c97aa"}
+	var deck := {"shape": "building", "surface": "wood", "x": 0, "z": 0, "w": 16, "d": 16, "h": 2.5, "color": "#7a4b32"}
+	var lagoon := {"map": {"width": 16, "depth": 16}, "forms": [water, deck]}
+	Requirements.apply(lagoon, Requirements.read("Бирюзовая вода лагуны, деревянный настил вдоль берега."), false)
+	_check(water.shape == "box" and deck.shape == "box" and min(deck.w, deck.d) == 1 and deck.h <= 0.12 and not Rect2i(water.x, water.z, water.w, water.d).intersects(Rect2i(deck.x, deck.z, deck.w, deck.d)), "Настил лежит вдоль берега и не накрывает лагуну")
+
 func _test_game_rules(baseline: Dictionary) -> void:
 	var rules := GameRules.new()
 	_check(rules.collect_once("one"), "Первый сбор предмета засчитывается")
@@ -353,6 +406,85 @@ func _test_player_physics() -> void:
 	_check(bool(pause_seen[0]), "Esc вызывает сигнал паузы")
 	arena.queue_free()
 	await get_tree().process_frame
+
+func _test_generated_architecture_physics() -> void:
+	var Requirements := preload("res://scripts/generation/world_requirements.gd")
+	var Stairs := preload("res://scripts/generation/interior_stairs.gd")
+	var world := {
+		"schema_version": "2.0", "world_name": "Обсерватория",
+		"map": {"width": 12, "depth": 12, "cell_size": 2.5},
+		"environment": {"ground": "#375048", "sky": "#66AEDD", "light": "#EDDDB0", "fog": 0.008, "sun": 0.9},
+		"player_start": {"x": 5, "z": 9},
+		"forms": [{"shape": "observatory", "x": 3, "z": 3, "w": 5, "d": 5, "h": 3.5, "y": 0.0, "color": "#586670", "solid": true}],
+		"collectibles": [], "exit": null,
+		"discoveries": [{"x": 4, "z": 4, "title": "Записка астронома", "text": "Звёзды видны над хребтом."}]
+	}
+	var prompt := "Обсерватория с двумя этажами и проходимой лестницей. На верхнем этаже — записка астронома."
+	var rules := Requirements.read(prompt)
+	Requirements.apply(world, rules, true)
+	var valid: bool = GeneratedWorldPlan.prepare(world).valid
+	_check(valid and Requirements.errors(world, rules).is_empty() and world.discoveries[0].get("floor") == 2, "Промпт строит второй этаж и переносит записку за пределы лестничного проёма")
+	var builder := WorldBuilder.new()
+	AppState.begin_world(world, prompt, "ai")
+	add_child(builder)
+	builder.build(world)
+	var base := Vector3(-3.75, 0.06, -5.75)
+	builder.player.position = base
+	builder.player.rotation = Vector3.ZERO
+	for index in 4:
+		await get_tree().physics_frame
+	Input.action_press("move_back")
+	for index in 100:
+		await get_tree().physics_frame
+	Input.action_release("move_back")
+	_check(absf(builder.player.position.y - Stairs.FLOOR_HEIGHT) < 0.15 and builder.player.is_on_floor(), "Игрок поднимается по лестнице пешком", str(builder.player.position))
+	var raised := builder.get_children().any(func(node): return node is StoryTarget and is_equal_approx(node.position.y, Stairs.FLOOR_HEIGHT))
+	_check(raised, "У записки есть физическая позиция на втором этаже")
+	Input.action_press("move_forward")
+	for index in 100:
+		await get_tree().physics_frame
+	Input.action_release("move_forward")
+	_check(builder.player.position.y < 0.14 and builder.player.is_on_floor(), "Игрок спускается на первый этаж пешком", str(builder.player.position))
+	builder.queue_free()
+	await get_tree().process_frame
+
+	world.discoveries = []
+	world.forms[0].erase("interior")
+	world.forms[0].shape = "building"
+	world.story = {"stages": [
+		{"action": "talk", "target": "Страж", "location": "Двор", "objective": "Поговори со стражем", "text": "Ключ к проходу рядом."},
+		{"action": "use", "target": "Рычаг", "location": "Двор", "objective": "Активируй рычаг", "text": "Ворота открываются."},
+		{"action": "talk", "target": "Картограф", "location": "Замок", "objective": "Поговори с картографом", "text": "Вот карта."}
+	], "endings": []}
+	world.story_points = [{"x": 3, "z": 10}, {"x": 7, "z": 9}, {"x": 5, "z": 6}]
+	prompt = "Активируй рычаг. До активации физически закрытые ворота, за ними картограф."
+	rules = Requirements.read(prompt)
+	Requirements.apply(world, rules, true)
+	valid = GeneratedWorldPlan.prepare(world).valid
+	_check(valid and Requirements.errors(world, rules).is_empty() and world.forms[0].interior.get("gate_after") == 2, "План привязывает запертые ворота к рычагу и помещает цель за ними")
+	var impossible := world.duplicate(true)
+	impossible.story_points[1] = {"x": 4, "z": 6}
+	_check(not GeneratedWorldPlan.validate(impossible).valid, "План с рычагом за своими закрытыми воротами отклоняется")
+	builder = WorldBuilder.new()
+	AppState.begin_world(world, prompt, "ai")
+	add_child(builder)
+	builder.build(world)
+	for index in 3:
+		await get_tree().physics_frame
+	var space := builder.get_world_3d().direct_space_state
+	var ray := PhysicsRayQueryParameters3D.create(Vector3(-1.25, 1.0, 6.0), Vector3(-1.25, 1.0, 3.5), 1)
+	var contact := space.intersect_ray(ray)
+	_check(not contact.is_empty() and contact.collider.name == "StoryGate", "Закрытые ворота физически блокируют дверной проём")
+	AppState.advance_story()
+	await get_tree().physics_frame
+	_check(not space.intersect_ray(ray).is_empty(), "Разговор со стражем оставляет ворота запертыми")
+	AppState.advance_story()
+	for index in 3:
+		await get_tree().physics_frame
+	_check(space.intersect_ray(ray).is_empty(), "Рычаг убирает коллизию ворот и открывает проход")
+	builder.queue_free()
+	await get_tree().process_frame
+	AppState.clear_world()
 
 func _test_ui_scenes() -> void:
 	var scenes := [

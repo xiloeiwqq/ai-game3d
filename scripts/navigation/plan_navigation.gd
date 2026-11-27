@@ -34,12 +34,17 @@ func region_of(cell: Vector2i) -> Vector2i:
 func reachable(start: Vector2i) -> Dictionary:
 	return GridPathfinder.reachable(xs.size() - 1, zs.size() - 1, blocked, region_of(start))
 
-func nearest(origin: Vector2i, regions: Dictionary, occupied: Dictionary) -> Vector2i:
+func nearest(origin: Vector2i, regions: Dictionary, occupied: Dictionary, within := Rect2i()) -> Vector2i:
 	var best := Vector2i(-1, -1)
 	var best_distance := 9223372036854775807
 	for region: Vector2i in regions:
 		var lo := Vector2i(xs[region.x], zs[region.y])
 		var hi := Vector2i(xs[region.x + 1] - 1, zs[region.y + 1] - 1)
+		if within.has_area():
+			lo = lo.max(within.position)
+			hi = hi.min(within.end - Vector2i.ONE)
+			if lo.x > hi.x or lo.y > hi.y:
+				continue
 		var center := origin.clamp(lo, hi)
 		var distance := absi(center.x - origin.x) + absi(center.y - origin.y)
 		if distance >= best_distance:

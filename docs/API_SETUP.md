@@ -14,7 +14,7 @@
 $env:AI_WORLD_API_URL = "https://api.openai.com/v1/chat/completions"
 $env:AI_WORLD_API_KEY = "sk-..."
 $env:AI_WORLD_MODEL = "gpt-4o-mini"
-./build/windows/AIWorldGenerator-v2.exe
+./build/windows/AIWorldGenerator-v4.exe
 ```
 
 Переменные, заданные через `$env:`, действуют только для текущего окна PowerShell и дочернего процесса игры.
@@ -26,10 +26,10 @@ $env:AI_WORLD_MODEL = "gpt-4o-mini"
 ```powershell
 $env:AI_WORLD_API_URL = "http://127.0.0.1:11434/api/chat"
 $env:AI_WORLD_MODEL = "qwen3.5:9b-q4_K_M"
-./build/windows/AIWorldGenerator-v2.exe
+./build/windows/AIWorldGenerator-v4.exe
 ```
 
-Для `127.0.0.1:11434/api/chat` и `localhost:11434/api/chat` игра передаёт Ollama [схему сгенерированного мира 2.0](../data/schemas/generated_world_schema.json) и ждёт до 180 секунд на запрос. Модель описывает размер карты, цвета, освещение, форму и размеры геометрии, старт и цели. Сборщик создаёт из этих данных меши, материалы и коллайдеры. Для сюжетного мира Ollama сначала составляет этапы и реплики, затем размещает персонажей, записи и устройства на карте. Игрок взаимодействует с ними клавишей E. Если сюжет предусматривает выбор, после последнего этапа игрок выбирает финал.
+Для `127.0.0.1:11434/api/chat` и `localhost:11434/api/chat` игра передаёт Ollama [схему сгенерированного мира 2.0](../data/schemas/generated_world_schema.json) и ждёт до 180 секунд на запрос. Модель описывает размер карты, цвета, освещение, форму и размеры геометрии, старт и цели. Сборщик создаёт из этих данных меши, материалы и коллайдеры. Для сюжетного мира Ollama сначала составляет этапы и реплики, затем размещает персонажей, записи и устройства на карте. Игрок взаимодействует с ними клавишей E. Если сюжет предусматривает выбор, после последнего этапа игрок выбирает финал. Для доступного здания модель может указать сторону входа, один зал или две комнаты и назначение помещения. Поле `discoveries` размещает необязательные находки внутри комнат. Находка читается клавишей **E** и не продвигает сюжет.
 
 ## Другие OpenAI-compatible серверы
 
@@ -38,7 +38,7 @@ $env:AI_WORLD_MODEL = "qwen3.5:9b-q4_K_M"
 ```powershell
 $env:AI_WORLD_API_URL = "http://127.0.0.1:11434/v1/chat/completions"
 $env:AI_WORLD_MODEL = "qwen3.5:9b-q4_K_M"
-./build/windows/AIWorldGenerator-v2.exe
+./build/windows/AIWorldGenerator-v4.exe
 ```
 
 Сервер должен принимать OpenAI-compatible тело:

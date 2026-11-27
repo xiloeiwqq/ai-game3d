@@ -124,6 +124,15 @@ static func build_collectible(parent: Node3D, resource_id: String, tint := Color
 	var core: MeshInstance3D
 	if resource_id == "generated":
 		core = add_sphere(pivot, 0.22, Vector3.ZERO, color, Vector3(0.8, 1.35, 0.8), 3.0)
+	elif resource_id == "key":
+		core = add_torus(pivot, 0.12, 0.23, Vector3(0, 0.19, 0), color, Vector3(PI / 2.0, 0, 0), 1.2)
+		add_box(pivot, Vector3(0.085, 0.44, 0.065), Vector3(0, -0.19, 0), color, Vector3.ZERO, 0.6, 0.85)
+		for index in 2:
+			add_box(pivot, Vector3(0.17 + 0.03 * index, 0.065, 0.065), Vector3(0.059, -0.32 + 0.13 * index, 0), color, Vector3.ZERO, 0.6, 0.85)
+	elif resource_id == "sensor":
+		core = add_box(pivot, Vector3(0.38, 0.52, 0.28), Vector3.ZERO, color.darkened(0.27), Vector3.ZERO, 0.57)
+		add_box(pivot, Vector3(0.24, 0.20, 0.027), Vector3(0, 0.045, 0.15), color, Vector3.ZERO, 0.1, 2.3)
+		add_cylinder(pivot, 0.035, 0.035, 0.19, Vector3(0.115, 0.345, 0), Color("9aabb8"), 0.58)
 	elif resource_id == "artifact_gold":
 		core = add_torus(pivot, 0.14, 0.34, Vector3.ZERO, color, Vector3(PI / 2.0, 0, 0), 3.0)
 		add_sphere(pivot, 0.13, Vector3.ZERO, Color(1.0, 0.94, 0.5), Vector3.ONE, 4.0)

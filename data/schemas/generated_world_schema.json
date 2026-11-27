@@ -9,7 +9,8 @@
     "player_start",
     "forms",
     "collectibles",
-    "exit"
+    "exit",
+    "discoveries"
   ],
   "properties": {
     "schema_version": {
@@ -114,7 +115,8 @@
           "y",
           "color",
           "solid",
-          "surface"
+          "surface",
+          "interior"
         ],
         "properties": {
           "shape": {
@@ -169,7 +171,48 @@
               "wood",
               "metal",
               "water",
-              "matte"
+              "matte",
+              "lava"
+            ]
+          },
+          "interior": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "entrance",
+                  "layout",
+                  "furnishing"
+                ],
+                "properties": {
+                  "entrance": {
+                    "enum": [
+                      "south",
+                      "west",
+                      "north",
+                      "east"
+                    ]
+                  },
+                  "layout": {
+                    "enum": [
+                      "hall",
+                      "rooms"
+                    ]
+                  },
+                  "furnishing": {
+                    "enum": [
+                      "hall",
+                      "archive",
+                      "workshop",
+                      "storage"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         }
@@ -231,6 +274,48 @@
           "type": "null"
         }
       ]
+    },
+    "discoveries": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "z",
+          "title",
+          "text",
+          "room"
+        ],
+        "properties": {
+          "x": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "z": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 42
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 230
+          },
+          "room": {
+            "enum": [
+              "any",
+              "front",
+              "back"
+            ]
+          }
+        }
+      }
     }
   }
 }

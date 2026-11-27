@@ -27,6 +27,7 @@ func _ready() -> void:
 	AppState.collection_changed.connect(_on_collection_changed)
 	AppState.toast_requested.connect(show_toast)
 	AppState.story_opened.connect(_open_dialogue)
+	AppState.discovery_opened.connect(_open_dialogue.bind(true))
 	AppState.story_changed.connect(_update_objective)
 	_on_collection_changed(AppState.collected_ids.size(), AppState.required_collectibles())
 
@@ -141,7 +142,7 @@ func _update_objective() -> void:
 func is_dialogue_open() -> bool:
 	return is_instance_valid(dialogue_overlay)
 
-func _open_dialogue(stage: Dictionary) -> void:
+func _open_dialogue(stage: Dictionary, discovery := false) -> void:
 	if is_dialogue_open() or is_paused():
 		return
 	dialogue_overlay = Control.new()
@@ -163,24 +164,25 @@ func _open_dialogue(stage: Dictionary) -> void:
 	var line := UIFactory.label(stage.text, 19, Color.WHITE)
 	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(line)
-	var story: Dictionary = AppState.current_world.story
-	if AppState.story_step == story.stages.size() - 1 and not story.endings.is_empty():
+	var story: Dictionary = AppState.current_world.get("story", {})
+	if not discovery and AppState.story_step == story.stages.size() - 1 and not story.endings.is_empty():
 		for index in story.endings.size():
 			var button := UIFactory.button(story.endings[index].choice, 46)
 			button.pressed.connect(_resolve_dialogue.bind(index))
 			box.add_child(button)
 	else:
-		var button := UIFactory.button("ПРОДОЛЖИТЬ", 46)
-		button.pressed.connect(_resolve_dialogue.bind(-1))
+		var button := UIFactory.button("ЗАКРЫТЬ" if discovery else "ПРОДОЛЖИТЬ", 46)
+		button.pressed.connect(_resolve_dialogue.bind(-1, not discovery))
 		box.add_child(button)
 	dialogue_toggled.emit(true)
 
-func _resolve_dialogue(choice: int) -> void:
+func _resolve_dialogue(choice: int, advance := true) -> void:
 	var overlay := dialogue_overlay
 	dialogue_overlay = null
 	overlay.queue_free()
 	dialogue_toggled.emit(false)
-	AppState.advance_story(choice)
+	if advance:
+		AppState.advance_story(choice)
 
 func set_pause(value: bool) -> void:
 	pause_overlay.visible = value

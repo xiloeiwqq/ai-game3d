@@ -16,7 +16,7 @@
 Запустите:
 
 ```text
-build/windows/AIWorldGenerator-v2.exe
+build/windows/AIWorldGenerator-v4.exe
 ```
 
 Либо дважды щёлкните `run_game.bat`: он сначала ищет готовую сборку, затем установленный Godot.
@@ -69,7 +69,7 @@ godot4 --path .
 $env:AI_WORLD_API_URL = "https://api.openai.com/v1/chat/completions"
 $env:AI_WORLD_API_KEY = "ваш-секретный-ключ"
 $env:AI_WORLD_MODEL = "gpt-4o-mini"
-./build/windows/AIWorldGenerator-v2.exe
+./build/windows/AIWorldGenerator-v4.exe
 ```
 
 Поддерживается OpenAI-compatible формат `chat/completions`, в том числе локальные серверы:
@@ -77,7 +77,7 @@ $env:AI_WORLD_MODEL = "gpt-4o-mini"
 ```powershell
 $env:AI_WORLD_API_URL = "http://127.0.0.1:11434/v1/chat/completions"
 $env:AI_WORLD_MODEL = "ваша-модель"
-./build/windows/AIWorldGenerator-v2.exe
+./build/windows/AIWorldGenerator-v4.exe
 ```
 
 Внешние незашифрованные `http://` адреса запрещены; HTTP разрешён только для `localhost`/`127.0.0.1`. Подробности: [`docs/API_SETUP.md`](docs/API_SETUP.md).
@@ -126,9 +126,9 @@ $env:AI_WORLD_MODEL = "ваша-модель"
 ./tools/build_windows.ps1 -GodotPath "C:\path\to\Godot_v4.7.2-stable_win64_console.exe"
 ```
 
-Результат: `build/windows/AIWorldGenerator-v2.exe`.
+Результат: `build/windows/AIWorldGenerator-v4.exe`.
 
-Проверенная release-сборка: 109,350,216 байт, SHA-256 `4C37D9DD62FB17C5C38B7A015AA3E84B01CB27896C920FAA431E19BCB2AD50D9`.
+Для локальной генерации через Ollama откройте `run_game_local.bat`.
 
 ## Архитектура
 

@@ -19,9 +19,9 @@ if ([string]::IsNullOrWhiteSpace($GodotPath) -or -not (Test-Path $GodotPath)) {
 }
 
 New-Item -ItemType Directory -Force -Path $BuildDirectory | Out-Null
-& $GodotPath --headless --path $ProjectRoot --export-release 'Windows Desktop' (Join-Path $BuildDirectory 'AIWorldGenerator-v2.exe')
+& $GodotPath --headless --path $ProjectRoot --export-release 'Windows Desktop' (Join-Path $BuildDirectory 'AIWorldGenerator-v4.exe')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$Executable = Join-Path $BuildDirectory 'AIWorldGenerator-v2.exe'
+$Executable = Join-Path $BuildDirectory 'AIWorldGenerator-v4.exe'
 if (-not (Test-Path $Executable)) { throw 'Godot reported success, but the executable is missing.' }
 Write-Host "Windows build created: $Executable"
