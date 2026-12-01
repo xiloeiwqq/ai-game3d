@@ -4,6 +4,7 @@ extends RefCounted
 const MIN_MAP := 12
 const MAX_MAP := 2147483647 # Vector2i coordinate range
 const MAX_OBJECTS := 140
+const WorldAssets := preload("res://scripts/generation/world_assets.gd")
 const REQUIRED_KEYS := ["schema_version", "world_name", "theme_id", "seed", "map", "environment", "player_start", "objects", "collectibles", "exit"]
 
 static func validate(world) -> Dictionary:
@@ -16,7 +17,7 @@ static func validate(world) -> Dictionary:
 	for key in REQUIRED_KEYS:
 		if not world.has(key):
 			errors.append("Отсутствует обязательное поле: %s" % key)
-	_validate_allowed_keys(world, "root", REQUIRED_KEYS, errors)
+	_validate_allowed_keys(world, "root", REQUIRED_KEYS + WorldAssets.FIELDS, errors)
 	if not errors.is_empty():
 		return {"valid": false, "errors": errors, "warnings": warnings}
 	if str(world.get("schema_version")) != "1.0":
@@ -47,6 +48,7 @@ static func validate(world) -> Dictionary:
 		return {"valid": false, "errors": errors, "warnings": warnings}
 	var width := int(map.width)
 	var depth := int(map.depth)
+	errors.append_array(WorldAssets.plan_errors(world, Vector2i(width, depth)))
 	if float(map.cell_size) < float(ResourceCatalog.data().get("player", {}).get("diameter", 0.72)) + 0.5:
 		errors.append("Клетка слишком мала для физической капсулы игрока и безопасного зазора.")
 	_validate_environment(world.environment, errors)
@@ -68,16 +70,22 @@ static func validate(world) -> Dictionary:
 	for index in world.collectibles.size():
 		_validate_placement(world.collectibles[index], "collectibles[%d]" % index, "collectible", width, depth, occupied, blocked, errors)
 	_validate_placement(world.exit, "exit", "exit", width, depth, occupied, blocked, errors)
+	var assets := WorldAssets.obstacles(world)
+	for area in assets:
+		if occupied.has(area.position):
+			errors.append("Импортированная модель пересекается с объектом в клетке %s." % area.position)
+		blocked[area.position] = true
 	var start := _cell(world.player_start)
 	if occupied.has(start) or blocked.has(start):
 		errors.append("Стартовая позиция пересекается с объектом.")
 	if errors.is_empty():
-		var obstacles: Array[Rect2i] = []
+		var obstacles := assets.duplicate()
 		for placement in world.objects:
 			if ResourceCatalog.is_blocking(placement.resource_id):
 				obstacles.append(Rect2i(_cell(placement), ResourceCatalog.footprint(placement.resource_id, int(placement.rotation))))
 		var navigation := GeneratedWorldPlan.Navigation.new(width, depth, obstacles)
 		var reachable := navigation.reachable(start)
+		errors.append_array(WorldAssets.access_errors(world, navigation, reachable))
 		for index in world.collectibles.size():
 			var target := _cell(world.collectibles[index])
 			if not reachable.has(navigation.region_of(target)):

@@ -13,6 +13,22 @@
     "discoveries"
   ],
   "properties": {
+    "asset_placements": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "x", "z", "rotation"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^m_[0-9a-f]{32}$"},
+          "x": {"type": "integer", "minimum": 0},
+          "z": {"type": "integer", "minimum": 0},
+          "rotation": {"enum": [0, 90, 180, 270]}
+        }
+      }
+    },
+    "ground_texture": {"type": "string", "pattern": "^t_[0-9a-f]{32}$"},
     "schema_version": {
       "const": "2.0"
     },

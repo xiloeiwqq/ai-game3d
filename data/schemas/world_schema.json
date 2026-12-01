@@ -21,7 +21,9 @@
     "player_start":{"$ref":"#/$defs/cell"},
     "objects":{"type":"array","maxItems":140,"items":{"$ref":"#/$defs/resource_cell"}},
     "collectibles":{"type":"array","minItems":3,"maxItems":3,"items":{"$ref":"#/$defs/resource_cell"}},
-    "exit":{"$ref":"#/$defs/resource_cell"}
+    "exit":{"$ref":"#/$defs/resource_cell"},
+    "ground_texture":{"type":"string","pattern":"^t_[0-9a-f]{32}$"},
+    "asset_placements":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["id","x","z","rotation"],"properties":{"id":{"type":"string","pattern":"^m_[0-9a-f]{32}$"},"x":{"type":"integer","minimum":0},"z":{"type":"integer","minimum":0},"rotation":{"enum":[0,90,180,270]}}}}
   },
   "$defs": {
     "cell":{"type":"object","additionalProperties":false,"required":["cell_x","cell_z"],"properties":{"cell_x":{"type":"integer"},"cell_z":{"type":"integer"}}},

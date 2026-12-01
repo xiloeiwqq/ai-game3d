@@ -3,8 +3,9 @@ extends Control
 
 signal resume_requested
 signal menu_requested
-signal new_world_requested
 signal dialogue_toggled(opened: bool)
+
+const Figma := preload("res://scripts/ui/figma_ui.gd")
 
 var count_label: Label
 var timer_label: Label
@@ -18,6 +19,7 @@ var dialogue_overlay: Control
 var guide: Label
 var player: FPSPlayer
 var world_builder: WorldBuilder
+var timer_frozen := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -108,31 +110,24 @@ func _build_pause() -> void:
 	pause_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	pause_overlay.visible = false
 	add_child(pause_overlay)
-	UIFactory.overlay(pause_overlay, 0.8)
-	var center := CenterContainer.new()
-	UIFactory.full_rect(center)
-	pause_overlay.add_child(center)
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(430, 0)
-	center.add_child(panel)
-	var margin := UIFactory.make_margin(34, 30, 34, 30)
-	panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
-	margin.add_child(box)
-	var title := UIFactory.label("ПАУЗА", 36, Color.WHITE)
+	Figma.gameplay_scrim(pause_overlay, not AppState.current_world.is_empty())
+	var box := Figma.dialog(pause_overlay, 445, 295)
+	var title := Figma.label("Пауза", 46, Figma.TEXT, 600)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
-	var sub := UIFactory.label("Мир замер. Продолжить исследование?", 15, UIFactory.MUTED)
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(sub)
-	var resume := UIFactory.button("ПРОДОЛЖИТЬ", 56)
+	var spacer := Control.new()
+	spacer.custom_minimum_size.y = 14
+	box.add_child(spacer)
+	var resume := Figma.button("Продолжить", 51, 26, Figma.VIOLET, false)
+	resume.name = "ResumeButton"
+	resume.custom_minimum_size.x = 281
+	resume.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	resume.pressed.connect(func(): resume_requested.emit())
 	box.add_child(resume)
-	var create := UIFactory.button("СОЗДАТЬ НОВЫЙ МИР")
-	create.pressed.connect(func(): new_world_requested.emit())
-	box.add_child(create)
-	var menu := UIFactory.button("В ГЛАВНОЕ МЕНЮ")
+	var menu := Figma.button("Вернуться в начало", 51, 26)
+	menu.name = "PauseMenuButton"
+	menu.custom_minimum_size.x = 281
+	menu.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	menu.pressed.connect(func(): menu_requested.emit())
 	box.add_child(menu)
 
@@ -190,6 +185,11 @@ func set_pause(value: bool) -> void:
 func is_paused() -> bool:
 	return pause_overlay.visible
 
+func freeze_for_victory(seconds: float) -> void:
+	timer_frozen = true
+	timer_label.text = "◷  %s" % UIFactory.format_time(seconds)
+	set_interaction_hint("")
+
 func set_interaction_hint(text: String) -> void:
 	hint_label.text = text
 	hint_label.visible = not text.is_empty()
@@ -222,5 +222,5 @@ func _process(_delta: float) -> void:
 		elif absf(local.x) > absf(local.z):
 			direction = "справа" if local.x > 0 else "слева"
 		guide.text = "%s · %.0f м" % [direction, Vector2(offset.x, offset.z).length()]
-	if timer_label and not pause_overlay.visible:
+	if timer_label and not timer_frozen and not pause_overlay.visible:
 		timer_label.text = "◷  %s" % UIFactory.format_time(AppState.elapsed_seconds())

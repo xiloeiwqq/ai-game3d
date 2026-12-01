@@ -4,6 +4,8 @@ uniform vec4 tint : source_color = vec4(1.0);
 uniform int surface = 0;
 uniform bool masonry = false;
 uniform bool ground = false;
+uniform bool use_ground_texture = false;
+uniform sampler2D ground_texture : source_color, filter_linear_mipmap, repeat_enable;
 varying vec3 world_point;
 varying vec3 world_normal;
 
@@ -67,6 +69,10 @@ void fragment() {
 		vec3 cool_gravel = mix(material_color * 0.65, tint.rgb * vec3(1.32, 1.2, 0.99), stains);
 		material_color = cool_gravel + vec3(0.024, 0.021, 0.017) * smoothstep(0.56, 0.80, grain) * detail;
 		relief *= 1.6;
+		if (use_ground_texture) {
+			material_color = texture(ground_texture, p.xz * 0.5).rgb;
+			relief *= 0.5;
+		}
 	} else if (surface == 0 && masonry) {
 		vec3 stone = brick(axis.x > axis.z ? p.zy : p.xy, vec2(0.94, 0.42), 0.017, 7.3);
 		vec3 cap = brick(p.xz, vec2(0.72, 0.72), 0.013, 4.1);

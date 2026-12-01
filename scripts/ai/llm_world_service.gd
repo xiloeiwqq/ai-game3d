@@ -4,6 +4,7 @@ extends Node
 const MAX_ATTEMPTS := 3
 const STORY_SCHEMA_PATH := "res://data/schemas/story_schema.json"
 const WorldRequirements := preload("res://scripts/generation/world_requirements.gd")
+const WorldAssets := preload("res://scripts/generation/world_assets.gd")
 const StoryPlan := preload("res://scripts/generation/story_plan.gd")
 const WORLD_SCHEMA_PATH := "res://data/schemas/generated_world_schema.json"
 
@@ -57,6 +58,8 @@ func generate_world(description: String, options: Dictionary) -> Dictionary:
 	for attempt in range(1, MAX_ATTEMPTS + 1):
 		last_status = "Генерируем планировку • попытка %d/%d" % [attempt, MAX_ATTEMPTS]
 		var prompt := _build_prompt(description, options, correction, previous)
+		if uses_generated_geometry():
+			prompt += WorldAssets.prompt(options)
 		if not story.is_empty():
 			var locations: Array = story.stages.map(func(stage): return stage.location)
 			prompt += "\nСюжет уже спланирован. Размести по одной точке story_points {x,z} для этих мест в указанном порядке: %s. Соблюдай места из запроса. Если этапы происходят в одном здании, размести их внутри него. Свяжи отдельные районы проходимыми дорогами. Добавь возле каждой точки узнаваемый ориентир и оставь свободный маршрут к ней. Используй дополнительную геометрию для улиц, площадей и второстепенных зданий. collectibles пустой, exit null." % JSON.stringify(locations)
@@ -71,6 +74,9 @@ func generate_world(description: String, options: Dictionary) -> Dictionary:
 			correction = parsed.error
 			previous = ""
 			continue
+		var asset_proposals = parsed.world.get("asset_placements", [])
+		parsed.world.erase("asset_placements")
+		parsed.world.erase("ground_texture")
 		if not story.is_empty():
 			parsed.world.story = story
 			if not options.get("require_discovery", false):
@@ -92,8 +98,11 @@ func generate_world(description: String, options: Dictionary) -> Dictionary:
 			if int(parsed.world.map.width) != dimensions.x or int(parsed.world.map.depth) != dimensions.y:
 				validation = {"valid": false, "errors": ["Установи размер карты %d × %d." % [dimensions.x, dimensions.y]]}
 		if validation.valid:
-			last_status = "JSON получен и проверен"
-			return {"ok": true, "world": parsed.world, "attempts": attempt}
+			var asset_error := WorldAssets.attach(parsed.world, options, asset_proposals, WorldValidator.validate)
+			if asset_error.is_empty():
+				last_status = "JSON получен и проверен"
+				return {"ok": true, "world": parsed.world, "attempts": attempt}
+			validation = {"valid": false, "errors": [asset_error]}
 		correction = "Исправь ошибки валидатора:\n- " + "\n- ".join(validation.errors)
 		AppLogger.warning("Ошибка в плане мира " + correction.left(400))
 		previous = JSON.stringify(parsed.world)
@@ -186,6 +195,7 @@ func _send_request(prompt: String, options: Dictionary, story: Dictionary = {}, 
 			schema.properties.exit = {"type": "null"}
 		if override_schema.is_empty():
 			WorldRequirements.adjust_schema(schema, options.get("requirements", {}), not story.is_empty())
+			WorldAssets.adjust_schema(schema, options)
 		if options.get("require_discovery", false):
 			schema.properties.discoveries.minItems = 1
 		elif not story.is_empty():

@@ -48,6 +48,7 @@ func _run_all() -> void:
 	await _test_player_physics()
 	await _test_generated_architecture_physics()
 	await _test_ui_scenes()
+	await _test_create_world_flow()
 	await _test_world_builds(demos)
 	_finish()
 
@@ -236,6 +237,12 @@ func _test_generated_plan() -> void:
 	AppState.begin_world(world, "", "ai")
 	_check(WorldValidator.validate(world).valid and not AppState.can_exit(), "Свободное исследование допускает мир без выхода")
 	var campaign := world.duplicate(true)
+	var unavailable := world.duplicate(true)
+	unavailable.asset_placements = [{"id": "../Lantern.glb", "x": 1, "z": 2, "rotation": 0}]
+	_check(not WorldValidator.validate(unavailable).valid, "Внешняя 3D-модель должна ссылаться на ID локальной библиотеки")
+	unavailable.erase("asset_placements")
+	unavailable.ground_texture = "t_00000000000000000000000000000000"
+	_check(not WorldValidator.validate(unavailable).valid, "Мир отклоняет ссылку на отсутствующую текстуру")
 	campaign.environment.fog = 0.08
 	campaign.forms[0].y = 3.0
 	campaign.forms.append({"shape": "box", "x": 7, "z": 0, "w": 2, "d": 12, "h": 0.5, "y": 5.5, "color": "#423A55", "solid": true})
@@ -509,7 +516,10 @@ func _test_ui_scenes() -> void:
 			_check(generate != null, "Кнопка генерации существует в адаптивном конструкторе")
 			var constructor := screen as CreateWorldScreen
 			constructor.set_api_available(true, true)
+			_check(not constructor.rules_panel.visible, "На стартовом экране правила генерации свёрнуты")
 			_check(not constructor.theme_controls.visible, "В локальном режиме отсутствует выбор готовой темы")
+			constructor.rules_button.button_pressed = true
+			_check(constructor.rules_panel.visible and constructor.mode_select.is_visible_in_tree() and constructor.size_select.is_visible_in_tree(), "Режим и размер доступны в раскрытых правилах")
 			constructor.size_select.select(3)
 			constructor.size_select.item_selected.emit(3)
 			constructor.dimensions_edit.text = "512 × 256"
@@ -524,7 +534,7 @@ func _test_ui_scenes() -> void:
 			_check(constructor.theme_controls.visible, "Офлайн-алгоритм сохраняет выбор темы")
 			await get_tree().process_frame
 			if generate:
-				_check(_control_inside_viewport(generate, viewport_size), "Кнопка «СГЕНЕРИРОВАТЬ МИР» видна при 1280×720", "rect=%s viewport=%s" % [str(generate.get_global_rect()), str(viewport_size)])
+				_check(_control_inside_viewport(generate, viewport_size), "Кнопка «Создать мир» видна при 1280×720", "rect=%s viewport=%s" % [str(generate.get_global_rect()), str(viewport_size)])
 			var narrow_viewport := SubViewport.new()
 			narrow_viewport.size = Vector2i(900, 600)
 			narrow_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -544,6 +554,37 @@ func _test_ui_scenes() -> void:
 			await get_tree().process_frame
 		screen.queue_free()
 		await get_tree().process_frame
+
+func _test_create_world_flow() -> void:
+	var game := preload("res://scenes/main/main.tscn").instantiate()
+	add_child(game)
+	await get_tree().process_frame
+	var start := game.current_screen as CreateWorldScreen
+	_check(is_instance_valid(start), "Игра открывает старт с полем описания")
+	start.set_api_available(false)
+	start.description_edit.text = "Каменный храм с колоннами и подземным залом"
+	start.generate_button.pressed.emit()
+	_check(game.current_screen is GenerationScreen and game.last_options.mode == "offline", "Кнопка «Создать мир» запускает генерацию")
+	await get_tree().create_timer(1.3).timeout
+	var hud := game.current_screen as GameHUD
+	_check(is_instance_valid(hud) and is_instance_valid(game.world_instance), "Экран генерации передаёт управление готовому миру")
+	if not is_instance_valid(hud):
+		game.queue_free()
+		return
+	game.world_instance.player.pause_requested.emit()
+	_check(hud.is_paused() and not game.world_instance.player.control_enabled, "Пауза показывает окно поверх игры и останавливает управление")
+	hud.find_child("ResumeButton", true, false).pressed.emit()
+	_check(not hud.is_paused() and game.world_instance.player.control_enabled, "Кнопка «Продолжить» возвращает управление")
+	var world_name: String = AppState.current_world.world_name
+	game._finish_level()
+	var victory := game.current_screen as VictoryScreen
+	_check(is_instance_valid(victory) and world_name in victory.world_label.text, "Окно победы показывает имя пройденного мира")
+	victory.find_child("ReplayButton", true, false).pressed.emit()
+	await get_tree().create_timer(0.65).timeout
+	_check(game.current_screen is GameHUD and AppState.current_world.world_name == world_name, "Повторное прохождение пересобирает тот же мир")
+	game.queue_free()
+	await get_tree().process_frame
+	AppState.clear_world()
 
 func _control_inside_viewport(control: Control, viewport_size: Vector2) -> bool:
 	var rect := control.get_global_rect()

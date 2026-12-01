@@ -4,134 +4,192 @@ extends Control
 signal retry_requested
 signal back_requested
 
-const STAGES := ["Анализируем твою идею", "Подбираем объекты", "Создаём карту игрового мира", "Проверяем проходимость", "Собираем 3D-локацию"]
-const SPINNER := ["◐", "◓", "◑", "◒"]
+const Figma := preload("res://scripts/ui/figma_ui.gd")
+const STAGES := ["Генерируем ландшафт", "Расставляем объекты", "Собираем карту", "Проверяем маршруты", "Последние штрихи"]
 
 var title_label: Label
 var status_label: Label
-var mode_label: Label
-var spinner_label: Label
-var progress: ProgressBar
-var stage_labels: Array[Label] = []
+var subtitle_label: Label
+var stage_label: Label
+var spinner: TextureRect
 var error_panel: PanelContainer
 var error_label: Label
-var spinner_time := 0.0
-var spinner_index := 0
+var content: BoxContainer
+var outer_margin: MarginContainer
+var help_offset: Control
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	theme = UIFactory.game_theme()
-	UIFactory.overlay(self, 0.96)
-	var center := CenterContainer.new()
-	UIFactory.full_rect(center)
-	add_child(center)
+	var art := Figma.backdrop(self)
+	Figma.art(art, preload("res://assets/figma/start-dots.svg"), Rect2(2085, 820, 2647, 1657), PI)
+	Figma.art(art, preload("res://assets/figma/loading-dots.svg"), Rect2(262, 244.14, 4501, 2232.44), 0.0, true)
+	Figma.art(art, preload("res://assets/figma/loading-grid.svg"), Rect2(0, 6, 2661.028, 1533), PI, true)
+	Figma.art(art, preload("res://assets/figma/loading-dial-outer.svg"), Rect2(3472, 1200, 1521.967, 1521.974), -PI / 2.0)
+	Figma.art(art, preload("res://assets/figma/loading-dial-ticks.svg"), Rect2(3472, 1200, 1521.967, 1521.974), -PI / 2.0)
+	Figma.art(art, preload("res://assets/figma/loading-dial-inner.svg"), Rect2(3631.8, 1359.8, 1362.16, 1362.188), -PI / 2.0)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	UIFactory.full_rect(scroll)
+	add_child(scroll)
+	outer_margin = UIFactory.make_margin(99, 94, 103, 44)
+	outer_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(outer_margin)
+	content = BoxContainer.new()
+	content.add_theme_constant_override("separation", 28)
+	outer_margin.add_child(content)
+
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 1.31
+	left.add_theme_constant_override("separation", 12)
+	content.add_child(left)
+	title_label = Figma.label("Создаём твой мир", 73, Figma.LIME, 600, true)
+	title_label.add_theme_constant_override("line_spacing", -33)
+	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title_label.max_lines_visible = 3
+	title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	left.add_child(title_label)
+	subtitle_label = Figma.label("", 30, Figma.MUTED, 300, true)
+	subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left.add_child(subtitle_label)
+
+	var stage_offset := Control.new()
+	stage_offset.custom_minimum_size.y = 18
+	left.add_child(stage_offset)
+	var stage := HBoxContainer.new()
+	stage.add_theme_constant_override("separation", 16)
+	left.add_child(stage)
+	spinner = TextureRect.new()
+	spinner.texture = preload("res://assets/figma/loading-spinner.svg")
+	spinner.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	spinner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	spinner.custom_minimum_size = Vector2(45, 45)
+	spinner.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	spinner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spinner.resized.connect(func(): spinner.pivot_offset = spinner.size * 0.5)
+	stage.add_child(spinner)
+	stage_label = Figma.label(STAGES[0], 32, Figma.MUTED, 500)
+	stage_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stage_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.add_child(stage_label)
+	status_label = Figma.label("", 17, Figma.MUTED, 300)
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left.add_child(status_label)
+	_build_error(left)
+
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_child(right)
+	help_offset = Control.new()
+	right.add_child(help_offset)
+	_build_controls(right)
+	resized.connect(_responsive)
+	_responsive()
+
+func _build_controls(parent: VBoxContainer) -> void:
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(690, 510)
-	center.add_child(panel)
-	var margin := UIFactory.make_margin(42, 34, 42, 34)
-	panel.add_child(margin)
-	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 15)
-	margin.add_child(root)
-	var top := HBoxContainer.new()
-	root.add_child(top)
-	spinner_label = UIFactory.label("◐", 34, UIFactory.CYAN)
-	spinner_label.custom_minimum_size.x = 54
-	top.add_child(spinner_label)
-	var heading := VBoxContainer.new()
-	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(heading)
-	heading.add_child(UIFactory.label("ГЕНЕРАЦИЯ МИРА", 13, UIFactory.MUTED))
-	title_label = UIFactory.label("Пробуждаем новую реальность...", 28, Color.WHITE)
-	heading.add_child(title_label)
-	mode_label = UIFactory.label("", 13, UIFactory.CYAN)
-	mode_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	mode_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	top.add_child(mode_label)
-	progress = ProgressBar.new()
-	progress.min_value = 0
-	progress.max_value = 100
-	progress.value = 3
-	progress.show_percentage = false
-	progress.custom_minimum_size.y = 8
-	progress.add_theme_stylebox_override("background", UIFactory.style(Color("101c2e"), 4))
-	progress.add_theme_stylebox_override("fill", UIFactory.style(UIFactory.CYAN, 4))
-	root.add_child(progress)
-	var stages_panel := PanelContainer.new()
-	stages_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root.add_child(stages_panel)
-	var stages_margin := UIFactory.make_margin(20, 16, 20, 16)
-	stages_panel.add_child(stages_margin)
-	var stages := VBoxContainer.new()
-	stages.add_theme_constant_override("separation", 12)
-	stages_margin.add_child(stages)
-	for stage in STAGES:
-		var label := UIFactory.label("○   %s" % stage, 17, UIFactory.MUTED)
-		stage_labels.append(label)
-		stages.add_child(label)
-	status_label = UIFactory.label("Подготовка модулей...", 15, UIFactory.MUTED)
-	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(status_label)
+	panel.custom_minimum_size.y = 266
+	panel.add_theme_stylebox_override("panel", Figma.style(Figma.PANEL, 8, true, 28, 26))
+	parent.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	panel.add_child(box)
+	var title := Figma.label("Управление", 27, Figma.TEXT, 600)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	box.add_child(title)
+	var groups := HBoxContainer.new()
+	groups.alignment = BoxContainer.ALIGNMENT_CENTER
+	groups.add_theme_constant_override("separation", 36)
+	box.add_child(groups)
+	var movement := VBoxContainer.new()
+	movement.alignment = BoxContainer.ALIGNMENT_CENTER
+	groups.add_child(movement)
+	var keys := GridContainer.new()
+	keys.columns = 3
+	keys.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	movement.add_child(keys)
+	for key in ["", "W", "", "A", "S", "D"]:
+		keys.add_child(_key(key, 46, 46) if not key.is_empty() else Control.new())
+	var movement_caption := Figma.label("Передвижение", 24)
+	movement_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	movement.add_child(movement_caption)
+
+	var menu := VBoxContainer.new()
+	menu.size_flags_vertical = Control.SIZE_SHRINK_END
+	groups.add_child(menu)
+	var escape := _key("Esc", 63, 39)
+	escape.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	menu.add_child(escape)
+	var menu_caption := Figma.label("Меню", 24)
+	menu_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu.add_child(menu_caption)
+
+func _key(text: String, width: int, height: int) -> Label:
+	var result := Figma.label(text, 21, Figma.TEXT, 500)
+	result.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	result.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	result.custom_minimum_size = Vector2(width, height)
+	result.add_theme_stylebox_override("normal", Figma.style(Figma.PANEL, 6, true, 3, 0))
+	return result
+
+func _build_error(parent: VBoxContainer) -> void:
 	error_panel = PanelContainer.new()
-	error_panel.visible = false
-	error_panel.add_theme_stylebox_override("panel", UIFactory.style(Color(0.20, 0.045, 0.075, 0.95), 12, UIFactory.DANGER, 1))
-	root.add_child(error_panel)
-	var error_box := VBoxContainer.new()
-	error_panel.add_child(error_box)
-	error_label = UIFactory.label("", 14, Color("ffd7df"))
+	error_panel.add_theme_stylebox_override("panel", Figma.style(Figma.PANEL, 8, true, 16, 14))
+	error_panel.hide()
+	parent.add_child(error_panel)
+	var details := VBoxContainer.new()
+	details.add_theme_constant_override("separation", 10)
+	error_panel.add_child(details)
+	error_label = Figma.label("", 17, Color("ffa98e"))
 	error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	error_box.add_child(error_label)
-	var actions := HBoxContainer.new()
-	error_box.add_child(actions)
-	var back := UIFactory.button("В КОНСТРУКТОР", 40)
+	details.add_child(error_label)
+	var actions := HFlowContainer.new()
+	actions.add_theme_constant_override("h_separation", 8)
+	details.add_child(actions)
+	var back := Figma.button("Изменить описание", 40, 16)
 	back.pressed.connect(func(): back_requested.emit())
 	actions.add_child(back)
-	var retry := UIFactory.button("ПОВТОРИТЬ", 40)
-	retry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var retry := Figma.button("Повторить", 40, 16, Figma.ORANGE, false)
 	retry.pressed.connect(func(): retry_requested.emit())
 	actions.add_child(retry)
 
+func _responsive() -> void:
+	var narrow := size.x < 920.0
+	content.vertical = narrow
+	var side := roundi(size.x * (0.055 if narrow else 0.078))
+	outer_margin.add_theme_constant_override("margin_left", side)
+	outer_margin.add_theme_constant_override("margin_right", side if narrow else side + 44)
+	outer_margin.add_theme_constant_override("margin_top", roundi(clampf(size.y * 0.105, 30, 86)))
+	help_offset.custom_minimum_size.y = 0 if narrow else clampf(size.y * 0.325, 122, 250)
+	title_label.add_theme_font_size_override("font_size", clampi(roundi(size.x * 0.057), 33, 80))
+
 func begin(world_name: String, mode: String) -> void:
-	title_label.text = "Создаём: %s" % world_name.left(48)
-	mode_label.text = {"ai": "AI • LLM API", "offline": "OFFLINE • АЛГОРИТМ", "demo": "DEMO • ГОТОВЫЙ JSON"}.get(mode, mode.to_upper())
-	set_stage(0, "Подготовка запроса и параметров...")
+	set_world_name(world_name)
+	subtitle_label.text = "Офлайн-генерация" if mode == "offline" else "Загрузка может занять несколько минут"
+	set_stage(0, "")
+
+func set_world_name(world_name: String) -> void:
+	title_label.text = "«%s»" % world_name.strip_edges().left(64)
 
 func set_stage(index: int, status: String) -> void:
-	index = clampi(index, 0, STAGES.size() - 1)
+	stage_label.text = STAGES[clampi(index, 0, STAGES.size() - 1)]
 	status_label.text = status
-	progress.value = 8.0 + index * 21.0
-	for item_index in stage_labels.size():
-		var label := stage_labels[item_index]
-		if item_index < index:
-			label.text = "✓   %s" % STAGES[item_index]
-			label.add_theme_color_override("font_color", UIFactory.SUCCESS)
-		elif item_index == index:
-			label.text = "◆   %s..." % STAGES[item_index]
-			label.add_theme_color_override("font_color", UIFactory.CYAN)
-		else:
-			label.text = "○   %s" % STAGES[item_index]
-			label.add_theme_color_override("font_color", UIFactory.MUTED)
 
 func complete() -> void:
-	for index in stage_labels.size():
-		stage_labels[index].text = "✓   %s" % STAGES[index]
-		stage_labels[index].add_theme_color_override("font_color", UIFactory.SUCCESS)
-	progress.value = 100
-	status_label.text = "Твой мир готов!"
-	status_label.add_theme_color_override("font_color", UIFactory.SUCCESS)
+	spinner.hide()
+	stage_label.text = "Мир готов"
+	stage_label.add_theme_color_override("font_color", Figma.LIME)
+	status_label.text = ""
 
 func show_error(message: String) -> void:
-	spinner_label.text = "!"
-	spinner_label.add_theme_color_override("font_color", UIFactory.DANGER)
-	status_label.text = "Генерация остановлена безопасно"
+	spinner.hide()
+	stage_label.text = "Мир пока не создан"
+	status_label.text = ""
 	error_label.text = message
-	error_panel.visible = true
+	error_panel.show()
 
 func _process(delta: float) -> void:
-	if error_panel and error_panel.visible:
-		return
-	spinner_time += delta
-	if spinner_time >= 0.14:
-		spinner_time = 0.0
-		spinner_index = (spinner_index + 1) % SPINNER.size()
-		spinner_label.text = SPINNER[spinner_index]
+	if spinner and spinner.visible and not GameSettings.reduce_motion:
+		spinner.rotation = fmod(spinner.rotation + delta * 4.2, TAU)

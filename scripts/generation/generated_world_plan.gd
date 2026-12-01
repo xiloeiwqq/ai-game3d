@@ -5,6 +5,7 @@ const Navigation = preload("res://scripts/navigation/plan_navigation.gd")
 const InteriorPlan := preload("res://scripts/generation/interior_plan.gd")
 const Stairs := preload("res://scripts/generation/interior_stairs.gd")
 const StoryPlan := preload("res://scripts/generation/story_plan.gd")
+const WorldAssets := preload("res://scripts/generation/world_assets.gd")
 const VERSION := "2.0"
 const SHAPES := ["box", "cylinder", "cone", "sphere", "ring", "boulder", "canopy", "building", "station", "market", "greenhouse", "observatory", "tower"]
 const LANDMARKS := ["building", "station", "market", "greenhouse", "observatory", "tower"]
@@ -26,12 +27,17 @@ static func validate(world: Dictionary) -> Dictionary:
 	if not errors.is_empty():
 		return _result(errors)
 	var interiors := _interiors(world.forms)
-	var navigation := _navigation(bounds.x, bounds.y, world.forms, interiors)
+	for item in world.get("asset_placements", []):
+		var cell := Vector2i(int(item.x), int(item.z))
+		if WorldAssets.intersects_form(cell, world.forms):
+			errors.append("Импортированная модель пересекается с формой в клетке %s." % cell)
+	var navigation := _navigation(bounds.x, bounds.y, world.forms, interiors, WorldAssets.obstacles(world))
 	var start := _cell(world.player_start)
 	var reachable := navigation.reachable(start)
 	if reachable.is_empty():
 		errors.append("Старт должен находиться на свободной клетке в пределах карты.")
 	errors.append_array(_check_interior_access(interiors, navigation, reachable))
+	errors.append_array(WorldAssets.access_errors(world, navigation, reachable))
 	for discovery in world.get("discoveries", []):
 		if discovery.get("floor", 1) == 1 and not _marker_bounds(discovery, interiors).has_point(_cell(discovery)):
 			errors.append("Находка «%s» должна лежать в комнате здания." % discovery.title)
@@ -78,7 +84,7 @@ static func prepare(world: Dictionary, primary_interior := {}, repair_optional_r
 		return _result(errors)
 	_ground_forms(world.forms)
 	var interiors := _interiors(world.forms)
-	var navigation := _navigation(width, depth, world.forms, interiors)
+	var navigation := _navigation(width, depth, world.forms, interiors, WorldAssets.obstacles(world))
 	var start := _cell(world.player_start)
 	if not navigation.free.has(navigation.region_of(start)):
 		start = navigation.nearest(start, navigation.free, {})
@@ -104,7 +110,7 @@ static func prepare(world: Dictionary, primary_interior := {}, repair_optional_r
 				changed = true
 		if changed:
 			interiors = _interiors(world.forms)
-			navigation = _navigation(width, depth, world.forms, interiors)
+			navigation = _navigation(width, depth, world.forms, interiors, WorldAssets.obstacles(world))
 			reachable = navigation.reachable(start)
 	var occupied := {start: true}
 	var markers := _markers(world)
@@ -131,8 +137,8 @@ static func prepare(world: Dictionary, primary_interior := {}, repair_optional_r
 	errors.append_array(_gate_errors(world, interiors, true))
 	return validate(world) if errors.is_empty() else _result(errors)
 
-static func _navigation(width: int, depth: int, forms: Array, interiors: Array[InteriorPlan], closed_gates: Array[Rect2i] = []) -> Navigation:
-	var obstacles: Array[Rect2i] = closed_gates.duplicate()
+static func _navigation(width: int, depth: int, forms: Array, interiors: Array[InteriorPlan], reserved: Array[Rect2i] = []) -> Navigation:
+	var obstacles: Array[Rect2i] = reserved.duplicate()
 	for form in forms:
 		if form.get("interior") is Dictionary and form.interior.get("floors", 1) == 2:
 			obstacles.append(Stairs.opening(_footprint(form)))
@@ -243,6 +249,9 @@ static func _check_interior_access(interiors: Array[InteriorPlan], navigation: N
 static func _field_errors(world: Dictionary) -> Array[String]:
 	var errors: Array[String] = []
 	var fields := ["schema_version", "world_name", "map", "environment", "player_start", "forms", "collectibles", "exit"]
+	for field in WorldAssets.FIELDS:
+		if world.has(field):
+			fields.append(field)
 	if world.has("discoveries"):
 		fields.append("discoveries")
 	if world.has("story") or world.has("story_points"):
@@ -254,6 +263,8 @@ static func _field_errors(world: Dictionary) -> Array[String]:
 	var map = world.map
 	if not _fields(map, ["width", "depth", "cell_size"]) or not (_integer(map.width, 1) and _integer(map.depth, 1) and _number(map.cell_size, 2.0, 4.0)):
 		errors.append("Допустимые размеры карты от одной клетки по каждой оси, размер клетки 2–4 метра.")
+	else:
+		errors.append_array(WorldAssets.plan_errors(world, Vector2i(int(map.width), int(map.depth))))
 	var environment = world.environment
 	if not _fields(environment, ["ground", "sky", "light", "fog", "sun"]) or not (_color(environment.ground) and _color(environment.sky) and _color(environment.light) and _number(environment.fog, 0.0, 0.04) and _number(environment.sun, 0.15, 1.8)):
 		errors.append("Некорректные цвета, туман или освещение в environment.")
@@ -407,7 +418,7 @@ static func _gate_errors(world: Dictionary, interiors: Array[InteriorPlan], repa
 		return errors
 	var start := _cell(world.player_start)
 	for index in markers.size():
-		var closed: Array[Rect2i] = []
+		var closed := WorldAssets.obstacles(world)
 		for gate in gates:
 			if index < gate.step:
 				closed.append(gate.door)

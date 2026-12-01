@@ -8,6 +8,7 @@ const InteriorVisuals := preload("res://scripts/generation/interior_visuals.gd")
 const Stairs := preload("res://scripts/generation/interior_stairs.gd")
 const StoryTarget := preload("res://scripts/gameplay/story_target.gd")
 const Landmarks := preload("res://scripts/generation/world_landmarks.gd")
+const AssetLibrary := preload("res://scripts/generation/asset_library.gd")
 const SKY_SHADER := preload("res://scripts/generation/world_sky.gdshader")
 const SURFACE_SHADER := preload("res://scripts/generation/world_surface.gdshader")
 const SURFACES := ["stone", "wood", "metal", "water", "matte", "lava"]
@@ -23,6 +24,7 @@ var exit_portal: ExitPortal
 var _cell_size := 2.5
 var _width := 20
 var _depth := 20
+var _ground_texture: ImageTexture
 
 func build(data: Dictionary) -> Dictionary:
 	var started := Time.get_ticks_usec()
@@ -30,16 +32,50 @@ func build(data: Dictionary) -> Dictionary:
 	_cell_size = float(data.map.cell_size)
 	_width = int(data.map.width)
 	_depth = int(data.map.depth)
+	_ground_texture = AssetLibrary.texture(str(data.ground_texture)) if data.has("ground_texture") else null
 	var generated: bool = data.get("schema_version") == GeneratedWorldPlan.VERSION
 	if generated:
 		_build_generated(data)
 	else:
 		_build_catalog_world(data)
+	for placement in data.get("asset_placements", []):
+		_create_imported_model(placement)
 	var elapsed := (Time.get_ticks_usec() - started) / 1000.0
 	var object_count: int = data.forms.size() if generated else data.objects.size()
 	var stats := {"build_ms": elapsed, "objects": object_count, "map_cells": _width * _depth}
 	build_completed.emit(stats)
 	return stats
+
+func _create_imported_model(placement: Dictionary) -> void:
+	var imported := AssetLibrary.instantiate_model(placement.id)
+	if imported.is_empty():
+		AppLogger.warning("Не удалось загрузить сохранённую модель %s." % placement.id)
+		return
+	var scene: Node3D = imported.scene
+	var bounds: AABB = imported.bounds
+	var footprint := maxf(bounds.size.x, bounds.size.z)
+	var factor := minf(_cell_size * 0.82 / maxf(footprint, 0.001), _cell_size * 1.25 / maxf(bounds.size.y, 0.001))
+	var center := bounds.get_center()
+	for camera in scene.find_children("*", "Camera3D", true, false):
+		camera.current = false
+	for light in scene.find_children("*", "Light3D", true, false):
+		light.light_energy = 0.0
+	for collider in scene.find_children("*", "CollisionObject3D", true, false):
+		collider.collision_layer = 0
+		collider.collision_mask = 0
+	var model := StaticBody3D.new()
+	model.name = "ImportedModel"
+	model.set_meta("asset_id", placement.id)
+	model.position = _cell_position(int(placement.x), int(placement.z))
+	model.rotation_degrees.y = float(placement.rotation)
+	var transform := Node3D.new()
+	transform.position = -Vector3(center.x, bounds.position.y, center.z) * factor
+	transform.scale = Vector3.ONE * factor
+	model.add_child(transform)
+	transform.add_child(scene)
+	var dimensions := (bounds.size * factor).max(Vector3.ONE * 0.03)
+	VisualFactory.add_collision_box(model, dimensions, Vector3.UP * dimensions.y * 0.5)
+	add_child(model, true)
 
 func _build_catalog_world(data: Dictionary) -> void:
 	_setup_environment(str(data.theme_id))
@@ -206,6 +242,9 @@ func _surface_material(color: Color, surface: String, masonry := false, ground :
 	material.set_shader_parameter("surface", SURFACES.find(surface))
 	material.set_shader_parameter("masonry", masonry)
 	material.set_shader_parameter("ground", ground)
+	if ground and _ground_texture:
+		material.set_shader_parameter("use_ground_texture", true)
+		material.set_shader_parameter("ground_texture", _ground_texture)
 	return material
 
 func _setup_environment(theme: String) -> void:
@@ -269,7 +308,7 @@ func _create_floor(floor_color: Color, show_grid: bool) -> void:
 	add_child(floor_body)
 	var floor_mesh := VisualFactory.add_box(floor_body, size, Vector3(0, -0.2, 0), floor_color)
 	floor_mesh.material_override = _surface_material(floor_color, "stone", false, true)
-	var draw_grid := show_grid and maxi(_width, _depth) <= 40
+	var draw_grid := show_grid and _ground_texture == null and maxi(_width, _depth) <= 40
 	VisualFactory.add_collision_box(floor_body, size, Vector3(0, -0.2, 0))
 	if not draw_grid:
 		return
