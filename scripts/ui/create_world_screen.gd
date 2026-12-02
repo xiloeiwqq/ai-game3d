@@ -302,8 +302,6 @@ func _update_rules() -> void:
 		api_note.text = "ИИ недоступен. Мир будет создан офлайн."
 	elif not use_ai:
 		api_note.text = "Мир создаст офлайн-алгоритм."
-	elif free_generation:
-		api_note.text = "Мир создаст локальная модель Ollama."
 	else:
 		api_note.text = "Описание будет отправлено подключённой модели."
 

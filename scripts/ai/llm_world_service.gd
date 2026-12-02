@@ -32,34 +32,35 @@ func is_configured() -> bool:
 	return api_url.begins_with("https://") or api_url.begins_with("http://127.0.0.1") or api_url.begins_with("http://localhost")
 
 func uses_generated_geometry() -> bool:
-	return api_url in ["http://127.0.0.1:11434/api/chat", "http://localhost:11434/api/chat"]
+	return is_configured()
+
+func _uses_ollama_chat() -> bool:
+	return api_url.get_slice("?", 0).trim_suffix("/").ends_with("/api/chat")
 
 func generate_world(description: String, options: Dictionary) -> Dictionary:
 	if not is_configured():
 		return {"ok": false, "error": "LLM API не настроен. Укажите AI_WORLD_API_URL и при необходимости AI_WORLD_API_KEY.", "attempts": 0}
 	var story: Dictionary = {}
-	if uses_generated_geometry():
-		options = options.duplicate()
-		var source := description.to_lower()
-		options.requirements = WorldRequirements.read(description)
-		var building_mentioned := _mentions(source, ["здани", "помещен", "комнат", "дом", "архив", "вокзал", "обсерватор", "склад", "оранжере", "building", "room", "house"])
-		var explicit_interior := _mentions(source, ["интерьер", "enterable", "indoors"])
-		var inside_building := building_mentioned and _mentions(source, ["внутри", "зайти в", "войти в", "inside", "enter"])
-		options.require_interior = (explicit_interior or inside_building or options.requirements.has("entrance") or options.requirements.has("floors") or options.requirements.get("gate", false) or options.requirements.has("story_landmark")) and not _mentions(source, ["без интерьеров", "без входа", "no interiors"])
-		options.require_discovery = options.require_interior and _mentions(source, ["находк", "спряч", "дневник", "записк", "улику", "сундук", "hidden note", "find a note"]) and not _mentions(source, ["без находок", "без записок"])
-		if not _mentions(source, ["без сюжета", "без сюжетных заданий", "no story"]):
-			var result := await _plan_story(description, options.requirements)
-			if not result.ok:
-				return result
-			if not result.story.stages.is_empty():
-				story = result.story
+	options = options.duplicate()
+	var source := description.to_lower()
+	options.requirements = WorldRequirements.read(description)
+	var building_mentioned := _mentions(source, ["здани", "помещен", "комнат", "дом", "архив", "вокзал", "обсерватор", "склад", "оранжере", "building", "room", "house"])
+	var explicit_interior := _mentions(source, ["интерьер", "enterable", "indoors"])
+	var inside_building := building_mentioned and _mentions(source, ["внутри", "зайти в", "войти в", "inside", "enter"])
+	options.require_interior = (explicit_interior or inside_building or options.requirements.has("entrance") or options.requirements.has("floors") or options.requirements.get("gate", false) or options.requirements.has("story_landmark")) and not _mentions(source, ["без интерьеров", "без входа", "no interiors"])
+	options.require_discovery = options.require_interior and _mentions(source, ["находк", "спряч", "дневник", "записк", "улику", "сундук", "hidden note", "find a note"]) and not _mentions(source, ["без находок", "без записок"])
+	if not _mentions(source, ["без сюжета", "без сюжетных заданий", "no story"]):
+		var result := await _plan_story(description, options.requirements)
+		if not result.ok:
+			return result
+		if not result.story.stages.is_empty():
+			story = result.story
 	var correction := ""
 	var previous := ""
 	for attempt in range(1, MAX_ATTEMPTS + 1):
 		last_status = "Генерируем планировку • попытка %d/%d" % [attempt, MAX_ATTEMPTS]
 		var prompt := _build_prompt(description, options, correction, previous)
-		if uses_generated_geometry():
-			prompt += WorldAssets.prompt(options)
+		prompt += WorldAssets.prompt(options)
 		if not story.is_empty():
 			var locations: Array = story.stages.map(func(stage): return stage.location)
 			prompt += "\nСюжет уже спланирован. Размести по одной точке story_points {x,z} для этих мест в указанном порядке: %s. Соблюдай места из запроса. Если этапы происходят в одном здании, размести их внутри него. Свяжи отдельные районы проходимыми дорогами. Добавь возле каждой точки узнаваемый ориентир и оставь свободный маршрут к ней. Используй дополнительную геометрию для улиц, площадей и второстепенных зданий. collectibles пустой, exit null." % JSON.stringify(locations)
@@ -81,11 +82,11 @@ func generate_world(description: String, options: Dictionary) -> Dictionary:
 			parsed.world.story = story
 			if not options.get("require_discovery", false):
 				parsed.world.discoveries = []
-		var primary_interior := {}
-		if uses_generated_geometry():
-			primary_interior = WorldRequirements.apply(parsed.world, options.requirements, options.require_interior)
-		var validation := GeneratedWorldPlan.prepare(parsed.world, primary_interior, true) if uses_generated_geometry() else WorldValidator.validate(parsed.world)
-		if validation.valid and uses_generated_geometry():
+		var primary_interior := WorldRequirements.apply(parsed.world, options.requirements, options.require_interior)
+		var validation := GeneratedWorldPlan.prepare(parsed.world, primary_interior, true, options.requirements.get("opposite_ends", false))
+		if validation.valid:
+			if options.requirements.get("narrow_exit", false):
+				WorldRequirements.Features.finish_narrow_exit(parsed.world)
 			var requirements_errors := WorldRequirements.errors(parsed.world, options.requirements)
 			if not requirements_errors.is_empty():
 				validation = {"valid": false, "errors": requirements_errors}
@@ -97,6 +98,8 @@ func generate_world(description: String, options: Dictionary) -> Dictionary:
 			var dimensions: Vector2i = options.dimensions
 			if int(parsed.world.map.width) != dimensions.x or int(parsed.world.map.depth) != dimensions.y:
 				validation = {"valid": false, "errors": ["Установи размер карты %d × %d." % [dimensions.x, dimensions.y]]}
+		if validation.valid and not WorldAssets.has_requested_positions(options.get("model_assets", []), asset_proposals, Vector2i(int(parsed.world.map.width), int(parsed.world.map.depth))):
+			validation = {"valid": false, "errors": ["Укажи в asset_placements по одной позиции в границах карты для каждого выбранного ID модели."]}
 		if validation.valid:
 			var asset_error := WorldAssets.attach(parsed.world, options, asset_proposals, WorldValidator.validate)
 			if asset_error.is_empty():
@@ -164,53 +167,57 @@ func _plan_story(description: String, requirements: Dictionary) -> Dictionary:
 	return {"ok": false, "error": "Модель не смогла составить план сюжета.", "attempts": MAX_ATTEMPTS}
 
 func _send_request(prompt: String, options: Dictionary, story: Dictionary = {}, override_schema: Dictionary = {}) -> Dictionary:
-	var local_ollama := uses_generated_geometry()
+	var local_ollama := _uses_ollama_chat()
 	var messages := [
 		{"role": "system", "content": "You are a secure game-level planner. Output one JSON object only. Never output code, URLs, or file paths."},
 		{"role": "user", "content": prompt}
 	]
 	var body := {"model": model, "messages": messages}
+	var schema := _local_world_schema() if override_schema.is_empty() else override_schema
+	if schema.is_empty():
+		return {"ok": false, "error": "Не удалось загрузить JSON-схему мира."}
+	if options.has("dimensions"):
+		var dimensions: Vector2i = options.dimensions
+		schema.properties.map.properties.width = {"const": dimensions.x}
+		schema.properties.map.properties.depth = {"const": dimensions.y}
+	if not story.is_empty():
+		var count: int = story.stages.size()
+		schema.required.append("story_points")
+		var minimum_forms := maxi(4, count)
+		schema.properties.forms.minItems = minimum_forms
+		var extra_forms: int = {"low": 2, "medium": 5, "high": 12}.get(str(options.get("density", "medium")), 5)
+		schema.properties.forms.maxItems = minimum_forms + extra_forms
+		schema.properties.story_points = {
+			"type": "array", "minItems": count, "maxItems": count,
+			"items": schema.properties.player_start.duplicate(true)
+		}
+		schema.properties.collectibles = {"type": "array", "maxItems": 0}
+		schema.properties.exit = {"type": "null"}
+	if override_schema.is_empty():
+		WorldRequirements.adjust_schema(schema, options.get("requirements", {}), not story.is_empty())
+		WorldAssets.adjust_schema(schema, options)
+	if options.get("require_discovery", false):
+		schema.properties.discoveries.minItems = 1
+	elif not story.is_empty():
+		schema.properties.discoveries.maxItems = 0
 	if local_ollama:
-		var schema := _local_world_schema() if override_schema.is_empty() else override_schema
-		if schema.is_empty():
-			return {"ok": false, "error": "Не удалось загрузить JSON-схему мира."}
 		body.stream = false
 		body.think = false
-		if options.has("dimensions"):
-			var dimensions: Vector2i = options.dimensions
-			schema.properties.map.properties.width = {"const": dimensions.x}
-			schema.properties.map.properties.depth = {"const": dimensions.y}
-		if not story.is_empty():
-			var count: int = story.stages.size()
-			schema.required.append("story_points")
-			var minimum_forms := maxi(4, count)
-			schema.properties.forms.minItems = minimum_forms
-			var extra_forms: int = {"low": 2, "medium": 5, "high": 12}.get(str(options.get("density", "medium")), 5)
-			schema.properties.forms.maxItems = minimum_forms + extra_forms
-			schema.properties.story_points = {
-				"type": "array", "minItems": count, "maxItems": count,
-				"items": schema.properties.player_start.duplicate(true)
-			}
-			schema.properties.collectibles = {"type": "array", "maxItems": 0}
-			schema.properties.exit = {"type": "null"}
-		if override_schema.is_empty():
-			WorldRequirements.adjust_schema(schema, options.get("requirements", {}), not story.is_empty())
-			WorldAssets.adjust_schema(schema, options)
-		if options.get("require_discovery", false):
-			schema.properties.discoveries.minItems = 1
-		elif not story.is_empty():
-			schema.properties.discoveries.maxItems = 0
 		body.format = schema
 		body.options = {"temperature": 0.48 if options.get("require_interior", false) else 0.72, "num_ctx": 8192, "num_predict": 4600}
+	elif api_url.trim_suffix("/") in ["http://localhost:11434/v1/chat/completions", "http://127.0.0.1:11434/v1/chat/completions"]:
+		body.response_format = {"type": "json_schema", "json_schema": {"name": "game_plan", "schema": schema}}
+		body.reasoning_effort = "none"
 	else:
+		messages[0].content += "\nReturn JSON conforming to this schema: " + JSON.stringify(schema)
 		body.temperature = 0.65
 		body.response_format = {"type": "json_object"}
 
 	var request := HTTPRequest.new()
-	request.timeout = 180.0 if local_ollama else 35.0
+	request.timeout = 180.0
 	add_child(request)
 	var headers := PackedStringArray(["Content-Type: application/json", "Accept: application/json"])
-	if not local_ollama and not api_key.is_empty():
+	if not api_key.is_empty():
 		headers.append("Authorization: Bearer %s" % api_key)
 	var start_error := request.request(api_url, headers, HTTPClient.METHOD_POST, JSON.stringify(body))
 	if start_error != OK:
@@ -273,37 +280,6 @@ func _parse_model_json(content: String) -> Dictionary:
 	return {"ok": true, "world": parser.data}
 
 func _build_prompt(description: String, options: Dictionary, correction: String, previous: String) -> String:
-	if uses_generated_geometry():
-		return _build_generated_prompt(description, options, correction, previous)
-	var theme_ids := ResourceCatalog.THEMES
-	var object_ids := ResourceCatalog.ids_for("object")
-	var collectible_ids := ResourceCatalog.ids_for("collectible")
-	var exit_ids := ResourceCatalog.ids_for("exit")
-	var prompt := """Создай проходимый уровень для 3D-игры по описанию пользователя.
-Описание: %s
-Параметры интерфейса: %s
-
-Верни ТОЛЬКО JSON schema_version 1.0 со строгими полями:
-schema_version, world_name, theme_id, seed, map{width,depth,cell_size}, environment{floor_id,sky_id,lighting_id}, player_start{cell_x,cell_z}, objects[], collectibles[ровно 3], exit.
-Каждый элемент objects/collectibles и exit: resource_id, cell_x, cell_z, rotation.
-Допустимые theme_id: %s
-Допустимые object resource_id: %s
-Допустимые collectible resource_id: %s
-Допустимые exit resource_id: %s
-floor_id: %s; sky_id: %s; lighting_id: %s
-width/depth: от 12 клеток; cell_size: 2.0..4.0; rotation: 0/90/180/270; objects: максимум 140.
-Координаты целые и в границах. Не пересекай объекты. Оставь непрерывные проходы шириной минимум одну клетку от старта ко всем предметам и выходу.
-Никаких путей к файлам, кода, markdown или дополнительных полей.""" % [description, JSON.stringify(options), JSON.stringify(theme_ids), JSON.stringify(object_ids), JSON.stringify(collectible_ids), JSON.stringify(exit_ids), JSON.stringify(ResourceCatalog.data().get("floors", [])), JSON.stringify(ResourceCatalog.data().get("skies", [])), JSON.stringify(ResourceCatalog.data().get("lighting", []))]
-	if options.has("dimensions"):
-		var dimensions: Vector2i = options.dimensions
-		prompt += "\nТочные размеры: width=%d, depth=%d." % [dimensions.x, dimensions.y]
-	if not correction.is_empty():
-		prompt += "\n\nПРЕДЫДУЩИЙ ОТВЕТ НЕКОРРЕКТЕН. %s" % correction
-	if not previous.is_empty():
-		prompt += "\nПредыдущий ответ для исправления:\n%s" % previous
-	return prompt
-
-func _build_generated_prompt(description: String, options: Dictionary, correction: String, previous: String) -> String:
 	var size: String = {"small": "12–18", "medium": "18–28", "large": "64 или больше"}.get(str(options.get("size", "medium")), "18–28")
 	if options.has("dimensions"):
 		var dimensions: Vector2i = options.dimensions
@@ -313,7 +289,7 @@ func _build_generated_prompt(description: String, options: Dictionary, correctio
 Верни компактный JSON версии 2.0 в одну строку. Назови мир на языке запроса.
 map: выбери width и depth исходя из планировки, ориентир %s клеток. Явные размеры из описания имеют приоритет над ориентиром, cell_size 2–4 метра. Координаты x,z целые, с нуля, внутри карты.
 environment: ground, sky, light — цвета #RRGGBB; fog 0–0.04, sun 0.15–1.8. Пусть цвета и свет выражают атмосферу описанного места.
-forms: примерно %s форм. Каждая форма: shape (box/cylinder/cone/sphere/building/station/market/greenhouse/observatory), x,z — минимальный угол, w,d — ширина и глубина в клетках, h — высота 0.02–24 метра, y — основание над землёй 0–24 метра, color #RRGGBB, solid — есть ли физическое препятствие, surface — материал stone/wood/metal/water/matte/lava. x+w <= width, z+d <= depth. Визуальную композицию можно собирать из нескольких форм с общей опорой на разной высоте. Для дорожек и воды используй тонкие формы с solid=false. Для вокзала, рынка, оранжереи и обсерватории используй специальные формы station, market, greenhouse и observatory. Они уже включают архитектурные детали. Ставь здания, стены и воду на землю (y=0), а детали выше земли только на опору. Помещай старт и сюжетные точки возле входов, оставляй улицы и проходы.
+forms: примерно %s форм. Каждая форма: shape (box/cylinder/cone/sphere/ring/boulder/canopy/building/station/market/greenhouse/observatory/tower), x,z — минимальный угол, w,d — ширина и глубина в клетках, h — высота 0.02–24 метра, y — основание над землёй 0–24 метра, color #RRGGBB, solid — есть ли физическое препятствие, surface — материал stone/wood/metal/water/matte/lava. x+w <= width, z+d <= depth. Визуальную композицию можно собирать из нескольких форм с общей опорой на разной высоте. Для дорожек и воды используй тонкие формы с solid=false. Для вокзала, рынка, оранжереи и обсерватории используй специальные формы station, market, greenhouse и observatory. Они уже включают архитектурные детали. Ставь здания, стены и воду на землю (y=0), а детали выше земли только на опору. Помещай старт и сюжетные точки возле входов, оставляй улицы и проходы.
 Для доступного здания (building, station, market, greenhouse, observatory) добавь interior {entrance,layout,furnishing} в объект формы. entrance: south (+z), west (-x), north (-z), east (+x). Вход в центре выбранной стены; оставь перед ним свободную клетку снаружи. Форма solid=true, ширина и глубина минимум 3 клетки, h минимум 2.65 м. layout=hall — один зал, layout=rooms — две комнаты с проходом посередине, для двух комнат нужно минимум 5 клеток в направлении от входа. furnishing: hall, archive, workshop, storage. Используй интерьеры там, где по описанию игрок входит или ищет цель. Отдельные внешние формы и мебель не должны перекрывать проходы. У остальных форм interior=null. Если указан уличный старт, помести его за пределами здания напротив входа. Отведи зданию только часть карты, оставь площадь и улицы свободными. При необходимости изобрази площадь тонкой формой solid=false.
 discoveries: до 6 необязательных находок {x,z,title,text,room}. room=front для ближней ко входу комнаты, back для дальней, any для свободного выбора. Клади их внутрь комнат, минимум через клетку от границы здания, не в перегородку. Пиши название до 42 символов и текст до 230 символов по описанию. Сюжетные точки и collectibles тоже могут лежать в комнатах; для находки и сюжетной точки используй разные клетки.
 Сначала придумай планировку и основные ориентиры, затем расположи формы так, чтобы их силуэты и размеры передавали места из описания. Стены, площади, дорожки и здания задавай крупными связанными формами. Цвета, размеры, ритм и положение объектов зависят от описания.

@@ -51,7 +51,7 @@ static func validate(world: Dictionary) -> Dictionary:
 	errors.append_array(_gate_errors(world, interiors))
 	return _result(errors)
 
-static func prepare(world: Dictionary, primary_interior := {}, repair_optional_rooms := false) -> Dictionary:
+static func prepare(world: Dictionary, primary_interior := {}, repair_optional_rooms := false, opposite_ends := false) -> Dictionary:
 	var environment = world.get("environment")
 	if environment is Dictionary:
 		_clamp_number(environment, "fog", 0.0, 0.04)
@@ -86,6 +86,10 @@ static func prepare(world: Dictionary, primary_interior := {}, repair_optional_r
 	var interiors := _interiors(world.forms)
 	var navigation := _navigation(width, depth, world.forms, interiors, WorldAssets.obstacles(world))
 	var start := _cell(world.player_start)
+	if opposite_ends and world.exit is Dictionary and not navigation.reachable(start).has(navigation.region_of(_cell(world.exit))):
+		_open_corridor(world.forms, start, _cell(world.exit), Vector2i(width, depth))
+		_ground_forms(world.forms)
+		navigation = _navigation(width, depth, world.forms, interiors, WorldAssets.obstacles(world))
 	if not navigation.free.has(navigation.region_of(start)):
 		start = navigation.nearest(start, navigation.free, {})
 		if start.x < 0:
@@ -105,7 +109,7 @@ static func prepare(world: Dictionary, primary_interior := {}, repair_optional_r
 			if is_same(form, primary_interior) or not form.get("interior") is Dictionary or form.interior.has("gate_after") or form.interior.get("floors", 1) == 2:
 				continue
 			var optional_room := InteriorPlan.new(form)
-			if not reachable.has(navigation.region_of(optional_room.approach)) and not optional_room.footprint.has_point(start):
+			if not optional_room.footprint.has_point(start) and not _check_interior_access([optional_room], navigation, reachable).is_empty():
 				form.interior = null
 				changed = true
 		if changed:
@@ -136,6 +140,26 @@ static func prepare(world: Dictionary, primary_interior := {}, repair_optional_r
 	errors.append_array(_upper_marker_errors(world, navigation, reachable, true))
 	errors.append_array(_gate_errors(world, interiors, true))
 	return validate(world) if errors.is_empty() else _result(errors)
+
+# _align_corridor puts both endpoints on one axis. Keep the existing layout
+# whenever it is traversable. Otherwise pull crosswise obstacles to its banks.
+static func _open_corridor(forms: Array, start: Vector2i, goal: Vector2i, bounds: Vector2i) -> void:
+	var cross_axis := 1 if start.y == goal.y else 0
+	if start[cross_axis] != goal[cross_axis]:
+		return
+	var lane := Rect2i(start.min(goal), (goal - start).abs() + Vector2i.ONE)
+	var center := start[cross_axis]
+	if center < 1 or center >= bounds[cross_axis] - 1:
+		return
+	for form in forms:
+		var area := _footprint(form)
+		if not form.solid or form.get("interior") is Dictionary or float(form.y) >= HEADROOM or not area.intersects(lane):
+			continue
+		var left := area.get_center()[cross_axis] < center
+		var space := center if left else bounds[cross_axis] - center - 1
+		var width := mini(area.size[cross_axis], space)
+		form["x" if cross_axis == 0 else "z"] = center - width if left else center + 1
+		form["w" if cross_axis == 0 else "d"] = width
 
 static func _navigation(width: int, depth: int, forms: Array, interiors: Array[InteriorPlan], reserved: Array[Rect2i] = []) -> Navigation:
 	var obstacles: Array[Rect2i] = reserved.duplicate()

@@ -6,6 +6,7 @@ const Stairs := preload("res://scripts/generation/interior_stairs.gd")
 const MAX_MODELS := 8
 const FIELDS := ["asset_placements", "ground_texture"]
 const ROTATIONS := [0, 90, 180, 270]
+const ANCHORS := ["planned", "near_start", "away_from_start"]
 
 static func plan_errors(world: Dictionary, bounds: Vector2i) -> Array[String]:
 	var errors: Array[String] = []
@@ -102,7 +103,7 @@ static func prompt(options: Dictionary) -> String:
 		var item := Library.entry(id, "model")
 		if not item.is_empty():
 			inventory.append({"id": item.id, "name": item.label})
-	return "\nПользователь выбрал локальные 3D-модели. Размести каждую в asset_placements как {id,x,z,rotation}, где x,z — клетка, rotation — 0, 90, 180 или 270. Используй названия, чтобы выбрать места по описанию, и не перекрывай проходы. Список: %s." % JSON.stringify(inventory)
+	return "\nПользователь выбрал локальные 3D-модели. Размести каждую в asset_placements как {id,anchor,x,z,rotation}, где x,z — клетка, rotation — 0, 90, 180 или 270. Для каждой модели выбери anchor: near_start, если она нужна у старта, away_from_start, если она нужна дальше по маршруту, иначе planned. Выбери координаты по описанию относительно старта и ориентиров. Оставь эти клетки свободными в forms: сборщик поставит туда готовые модели. Список: %s." % JSON.stringify(inventory)
 
 static func adjust_schema(schema: Dictionary, options: Dictionary) -> void:
 	var selected: Array = options.get("model_assets", [])
@@ -110,28 +111,55 @@ static func adjust_schema(schema: Dictionary, options: Dictionary) -> void:
 	if selected.is_empty():
 		schema.properties.erase("asset_placements")
 	else:
+		schema.required.append("asset_placements")
+		schema.properties.asset_placements.minItems = mini(selected.size(), MAX_MODELS)
+		schema.properties.asset_placements.items.required.append("anchor")
+		schema.properties.asset_placements.items.properties.anchor = {"enum": ANCHORS}
 		schema.properties.asset_placements.items.properties.id = {"enum": selected}
 		schema.properties.asset_placements.maxItems = mini(selected.size(), MAX_MODELS)
+
+static func has_requested_positions(selected: Array, proposals: Variant, bounds: Vector2i) -> bool:
+	if selected.is_empty():
+		return true
+	if not proposals is Array or proposals.size() != selected.size():
+		return false
+	var seen := {}
+	for item in proposals:
+		if not item is Dictionary or item.get("id") not in selected or item.get("anchor") not in ANCHORS:
+			return false
+		if not _coordinate(item.get("x"), bounds.x) or not _coordinate(item.get("z"), bounds.y) or not _valid_rotation(item.get("rotation")):
+			return false
+		seen[item.id] = true
+	return seen.size() == selected.size()
 
 static func _position_model(world: Dictionary, id: String, bounds: Vector2i, requested: Variant, validate: Callable) -> Dictionary:
 	var anchors: Array[Vector2i] = []
 	var rotation := 0
+	var relation := "planned"
 	if requested is Array:
 		for item in requested:
 			if item is Dictionary and item.get("id") == id and _coordinate(item.get("x"), bounds.x) and _coordinate(item.get("z"), bounds.y):
 				anchors.append(Vector2i(int(item.x), int(item.z)))
+				relation = str(item.get("anchor", "planned"))
 				if _valid_rotation(item.get("rotation")):
 					rotation = int(item.rotation)
 				break
 	var location: Dictionary = world.player_start
 	var start := Vector2i(int(location.get("x", location.get("cell_x", 0))), int(location.get("z", location.get("cell_z", 0))))
+	var radius := maxi(2, mini(bounds.x, bounds.y) / 5)
 	anchors.append_array([start, bounds / 2])
+	if relation == "away_from_start":
+		anchors.append_array([Vector2i.ZERO, bounds - Vector2i.ONE, Vector2i(0, bounds.y - 1), Vector2i(bounds.x - 1, 0)])
 	var checked := {}
 	for anchor in anchors:
-		for offset in [0, 2, 4, 7, 11]:
+		for offset in [0, 1, 2, 4, 7, 11]:
 			for direction in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP, Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
 				var candidate: Vector2i = (anchor + direction * offset).clamp(Vector2i.ZERO, bounds - Vector2i.ONE)
 				if candidate == start or checked.has(candidate):
+					continue
+				var distance := (candidate - start).abs()
+				var separation := maxi(distance.x, distance.y)
+				if (relation == "near_start" and separation > mini(radius, 3)) or (relation == "away_from_start" and separation <= radius):
 					continue
 				checked[candidate] = true
 				var item := {"id": id, "x": candidate.x, "z": candidate.y, "rotation": rotation}

@@ -145,6 +145,10 @@
               "station",
               "market",
               "greenhouse",
+              "ring",
+              "boulder",
+              "canopy",
+              "tower",
               "observatory"
             ]
           },

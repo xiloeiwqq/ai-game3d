@@ -209,7 +209,7 @@ const lines = [
   '',
   'Сравнение планировок учитывает размеры карты, координаты и формы геометрии, а также параметры интерьеров. Сюжет и содержание проверяются отдельно.',
 ];
-if (results.some((result) => result.run && result.run !== 'world-benchmark-r4')) {
+if (new Set(built.map((result) => result.run).filter(Boolean)).size > 1) {
   lines.push('', 'В отчёте по одному миру на промпт. Результаты полного прогона дополнены повторными запусками после исправлений.');
 }
 for (const result of results) {

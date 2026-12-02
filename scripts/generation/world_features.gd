@@ -18,8 +18,6 @@ static func apply(world: Dictionary, bounds: Vector2i, rules: Dictionary) -> voi
 				form.interior = null
 	if rules.get("opposite_ends", false):
 		_align_corridor(world, bounds)
-	if rules.get("narrow_exit", false):
-		_narrow_exit(world, bounds)
 	if rules.get("crater_rim", false):
 		_shape_crater_rim(world.forms, bounds)
 	for feature in rules.get("features", []):
@@ -45,6 +43,8 @@ static func errors(world: Dictionary, rules: Dictionary) -> Array[String]:
 		var goal := _cell(world.exit)[axis] if world.exit is Dictionary else start
 		if mini(start, goal) > extent / 5 or maxi(start, goal) < extent - 1 - extent / 5:
 			result.append("Старт и выход должны находиться у противоположных концов каньона.")
+	if rules.get("narrow_exit", false) and not _has_narrow_exit(world):
+		result.append("Размести выход в проходимой клетке между двумя стенами узкого прохода.")
 	if rules.get("dry_start", false) and world.forms.any(func(form): return form.get("surface") == "lava" and _area(form).has_point(_cell(world.player_start))):
 		result.append("Игрок должен начать на суше за пределами лавы.")
 	if rules.get("spread_items", false):
@@ -176,32 +176,50 @@ static func _align_corridor(world: Dictionary, bounds: Vector2i) -> void:
 		if not reused and world.forms.size() < 60:
 			_append(world.forms, "box", "stone", side, 4.8, "#b58b66", true)
 
-static func _narrow_exit(world: Dictionary, bounds: Vector2i) -> void:
-	if not world.get("exit") is Dictionary or bounds.x < 6 or bounds.y < 6 or world.forms.size() > 58:
+static func _blocks_cell(forms: Array, cell: Vector2i) -> bool:
+	return forms.any(func(form): return form.solid and not form.get("interior") is Dictionary and float(form.y) < GeneratedWorldPlan.HEADROOM and _area(form).has_point(cell))
+
+static func _has_narrow_exit(world: Dictionary) -> bool:
+	if not world.get("exit") is Dictionary:
+		return false
+	var cell := _cell(world.exit)
+	for side in [Vector2i.RIGHT, Vector2i.DOWN]:
+		if _blocks_cell(world.forms, cell + side) and _blocks_cell(world.forms, cell - side):
+			return true
+	return false
+
+# Place walls after navigation repair, around the actual reachable exit.
+static func finish_narrow_exit(world: Dictionary) -> void:
+	if not world.exit is Dictionary or _has_narrow_exit(world):
 		return
-	var original := _cell(world.exit).clamp(Vector2i.ONE, bounds - Vector2i.ONE * 2)
-	var distances := [original.x, original.y, bounds.x - 1 - original.x, bounds.y - 1 - original.y]
-	var sides := [0, 1, 2, 3]
-	sides.sort_custom(func(a, b): return distances[a] < distances[b])
-	for side in sides:
-		var axis: int = side % 2
-		var span := bounds[axis]
-		var across := bounds[1 - axis]
-		var low := 0 if side < 2 else span - 4
-		var col := original[1 - axis] - 1
-		var strip := _axis_rect(axis, low, 0, 1, across - 2)
-		var size := _point(axis, 4, 3)
-		var position := _free_footprint(world, bounds, size, _point(axis, low, col), strip, [], true)
-		if position.x < 0:
-			continue
-		var path_col := position[1 - axis]
-		var target := _point(axis, 0 if side < 2 else span - 1, path_col + 1)
-		world.exit = _marker(target, world.exit)
-		world.exit.facing = "x" if axis == 0 else "z"
-		for edge in [path_col, path_col + 2]:
-			var wall_start := low if side < 2 else low + 1
-			_append(world.forms, "box", "stone", _axis_rect(axis, wall_start, edge, 3, 1), 3.0, "#505c4b", true)
-		return
+	var bounds := Rect2i(0, 0, int(world.map.width), int(world.map.depth))
+	var original := _cell(world.exit)
+	for radius in range(4):
+		for x in range(-radius, radius + 1):
+			for z in range(-radius, radius + 1):
+				var cell := original + Vector2i(x, z)
+				if maxi(absi(x), absi(z)) != radius or not bounds.has_point(cell) or _blocks_cell(world.forms, cell):
+					continue
+				for direction in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]:
+					var side: Vector2i = Vector2i(direction.y, direction.x)
+					if not bounds.has_point(cell + side) or not bounds.has_point(cell - side):
+						continue
+					var draft := world.duplicate(false)
+					draft.exit = _marker(cell, world.exit)
+					draft.exit.facing = "x" if direction.x != 0 else "z"
+					draft.forms = world.forms.duplicate()
+					for offset in [side, -side]:
+						var post: Vector2i = cell + offset
+						if _blocks_cell(world.forms, post):
+							continue
+						var next: Vector2i = post + direction
+						var extend := bounds.has_point(next) and not _blocks_cell(world.forms, next)
+						var wall := Rect2i(post.min(next), (next - post).abs() + Vector2i.ONE) if extend else Rect2i(post, Vector2i.ONE)
+						_append(draft.forms, "box", "stone", wall, 3.0, "#505c4b", true)
+					if GeneratedWorldPlan.validate(draft).valid:
+						world.exit = draft.exit
+						world.forms = draft.forms
+						return
 
 static func _spread_items(world: Dictionary, bounds: Vector2i) -> void:
 	if not world.get("collectibles") is Array:

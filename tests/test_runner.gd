@@ -195,7 +195,7 @@ func _test_llm_response_parser() -> void:
 	service.api_url = "http://127.0.0.1:11434/v1/chat/completions"
 	_check(service.is_configured(), "Локальный OpenAI-compatible API разрешён")
 	var prompt := service._build_prompt("Лес с кристаллами", {}, "", "")
-	_check("tree_01" in prompt and "crystal_blue" in prompt and "portal_exit" in prompt, "LLM получает белые списки разрешённых ID")
+	_check("версии 2.0" in prompt and "ровно 3" not in prompt and "Лес с кристаллами" in prompt, "Совместимый API получает свободную геометрию по промпту")
 	service.api_url = "http://127.0.0.1:11434/api/chat"
 	var schema := service._local_world_schema()
 	var properties: Dictionary = schema.get("properties", {})
@@ -204,6 +204,12 @@ func _test_llm_response_parser() -> void:
 	_check(not properties.has("theme_id") and forms.has("items"), "Локальная схема задаёт геометрию без списка тем")
 	var local_prompt := service._build_prompt("Вокзал под куполом", {}, "", "")
 	_check("Вокзал под куполом" in local_prompt and "tree_01" not in local_prompt, "Локальная модель получает описание без каталога готовых объектов")
+	var assets := LLMWorldService.WorldAssets
+	var selected := ["rock", "tent"]
+	assets.adjust_schema(schema, {"model_assets": selected})
+	var positions := [{"id": "rock", "anchor": "away_from_start", "x": 1, "z": 2, "rotation": 0}, {"id": "tent", "anchor": "near_start", "x": 4, "z": 5, "rotation": 90}]
+	_check("asset_placements" in schema.required and schema.properties.asset_placements.minItems == 2 and assets.has_requested_positions(selected, positions, Vector2i(12, 12)), "План задаёт отдельные позиции для всех выбранных моделей")
+	_check(not assets.has_requested_positions(selected, [positions[0], positions[0]], Vector2i(12, 12)), "Повтор одного ID не подменяет размещение второй модели")
 	service.queue_free()
 
 func _test_generated_plan() -> void:
@@ -217,6 +223,28 @@ func _test_generated_plan() -> void:
 		"exit": {"x": 14, "z": 6, "color": "#63DBCD"}
 	}
 	_check(not WorldValidator.validate(world).valid, "Непроходимая цель в сгенерированном плане отклоняется")
+	var canyon := world.duplicate(true)
+	var requirements := LLMWorldService.WorldRequirements.read("Старт и выход на противоположных концах каньона.")
+	LLMWorldService.WorldRequirements.apply(canyon, requirements, false)
+	var repaired := GeneratedWorldPlan.prepare(canyon, {}, true, true)
+	_check(repaired.valid and LLMWorldService.WorldRequirements.errors(canyon, requirements).is_empty() and canyon.exit.x == 16, "Поперечная стена не переносит выход с дальнего конца каньона")
+	var longitudinal := world.duplicate(true)
+	longitudinal.map = {"width": 12, "depth": 18, "cell_size": 2.5}
+	longitudinal.forms[0].merge({"x": 0, "z": 7, "w": 12, "d": 2}, true)
+	longitudinal.player_start = {"x": 6, "z": 16}
+	longitudinal.exit = {"x": 6, "z": 1, "color": "#63DBCD"}
+	LLMWorldService.WorldRequirements.apply(longitudinal, requirements, false)
+	_check(GeneratedWorldPlan.prepare(longitudinal, {}, true, true).valid and longitudinal.exit.z == 1 and longitudinal.player_start.z == 16, "Выход и старт сохраняются для каньона вдоль Z с обратным маршрутом")
+	var shrine := world.duplicate(true)
+	shrine.map = {"width": 20, "depth": 20, "cell_size": 3.0}
+	shrine.forms[0].merge({"x": 0, "z": 0, "w": 18, "d": 18}, true)
+	shrine.player_start = {"x": 1, "z": 18}
+	shrine.exit = {"x": 14, "z": 18, "color": "#63DBCD"}
+	var narrow_rules := LLMWorldService.WorldRequirements.read("Выход за узким проходом.")
+	_check(not LLMWorldService.WorldRequirements.errors(shrine, narrow_rules).is_empty(), "Обычный выход не удовлетворяет запросу на узкий проход")
+	GeneratedWorldPlan.prepare(shrine)
+	LLMWorldService.WorldRequirements.Features.finish_narrow_exit(shrine)
+	_check(GeneratedWorldPlan.validate(shrine).valid and LLMWorldService.WorldRequirements.errors(shrine, narrow_rules).is_empty(), "Узкий проход помещается в две свободные полосы у края карты")
 	_check(GeneratedWorldPlan.prepare(world).valid and int(world.exit.x) == 6 and int(world.exit.z) == 6, "Выход переносится к ближайшей проходимой точке")
 	var large := world.duplicate(true)
 	large.map.width = 100000
