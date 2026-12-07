@@ -54,10 +54,12 @@ static func access_errors(world: Dictionary, navigation, reachable: Dictionary) 
 
 static func intersects_form(cell: Vector2i, forms: Array) -> bool:
 	for form in forms:
+		if form.shape == "island_sea":
+			continue
 		var footprint := Rect2i(int(form.x), int(form.z), int(form.w), int(form.d))
 		if form.get("interior") is Dictionary:
 			var plan := Interior.new(form)
-			if plan.entrance == cell or plan.approach == cell or (form.interior.get("floors", 1) == 2 and Stairs.opening(footprint).grow(1).has_point(cell)):
+			if plan.entrance == cell or plan.approach == cell or (form.interior.get("floors", 1) > 1 and Stairs.opening(footprint, form.interior.entrance, Stairs.style(form)).grow(1).has_point(cell)):
 				return true
 			if not footprint.has_point(cell):
 				continue

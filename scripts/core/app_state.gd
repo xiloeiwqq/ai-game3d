@@ -34,17 +34,23 @@ func begin_world(world_data: Dictionary, description: String, mode: String) -> v
 	exit_activation_changed.emit(can_exit())
 
 func collect(item_id: String) -> bool:
-	if collected_ids.has(item_id):
+	if collected_ids.has(item_id) or not can_collect():
 		return false
 	collected_ids[item_id] = true
 	collection_changed.emit(collected_ids.size(), required_collectibles())
+	if has_story() and collected_ids.size() == required_collectibles():
+		toast_requested.emit(current_world.story.stages[story_step].text)
+		advance_story()
 	if can_exit():
 		exit_activation_changed.emit(true)
 		toast_requested.emit("Все артефакты найдены — выход активирован!")
 	return true
 
 func can_exit() -> bool:
-	return current_world.get("exit") is Dictionary and collected_ids.size() >= required_collectibles()
+	return current_world.get("exit") is Dictionary and (not has_story() or story_completed()) and collected_ids.size() >= required_collectibles()
+
+func can_collect() -> bool:
+	return not has_story() or (not story_completed() and current_world.story.stages[story_step].action == "collect")
 
 func required_collectibles() -> int:
 	return current_world.get("collectibles", []).size()
@@ -52,7 +58,7 @@ func required_collectibles() -> int:
 func objective_text() -> String:
 	if has_story() and not story_completed():
 		var stage: Dictionary = current_world.story.stages[story_step]
-		return "%s · %s" % [stage.objective, stage.location]
+		return "%d/%d · %s · %s" % [story_step + 1, current_world.story.stages.size(), stage.objective, stage.location]
 	var total := required_collectibles()
 	if current_world.get("exit") is Dictionary:
 		return "Доберись до выхода" if total == 0 else "Собери предметы и доберись до выхода"
@@ -78,6 +84,7 @@ func advance_story(ending_index: int = -1) -> void:
 	story_step += 1
 	story_changed.emit()
 	if story_completed():
+		exit_activation_changed.emit(can_exit())
 		story_finished.emit()
 
 func finish_world() -> float:

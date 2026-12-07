@@ -5,7 +5,7 @@ signal retry_requested
 signal back_requested
 
 const Figma := preload("res://scripts/ui/figma_ui.gd")
-const STAGES := ["Генерируем ландшафт", "Расставляем объекты", "Собираем карту", "Проверяем маршруты", "Последние штрихи"]
+const STAGES := ["Проектируем схему и модели", "Схема готова", "Параметры карты", "Проверяем маршруты", "Собираем 3D-мир"]
 
 var title_label: Label
 var status_label: Label

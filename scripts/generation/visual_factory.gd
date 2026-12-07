@@ -1,6 +1,8 @@
 class_name VisualFactory
 extends RefCounted
 
+const BuiltinModels := preload("res://scripts/generation/builtin_models.gd")
+
 static func material(color: Color, metallic: float = 0.0, roughness: float = 0.75, emission: float = 0.0, transparent: bool = false) -> StandardMaterial3D:
 	var result := StandardMaterial3D.new()
 	result.albedo_color = color
@@ -87,14 +89,18 @@ static func add_collision_box(parent: CollisionObject3D, size: Vector3, position
 	return collision
 
 static func build_object(parent: Node3D, resource_id: String) -> void:
-	var kind := str(ResourceCatalog.get_resource(resource_id).get("kind", "rock"))
+	var resource := ResourceCatalog.get_resource(resource_id)
+	var kind := str(resource.get("kind", "rock"))
+	var model_kind := "boulder" if kind == "rock" else kind
+	if BuiltinModels.SCENES.has(model_kind) and resource.has("size"):
+		var dimensions: Array = resource.size
+		var size := Vector3(dimensions[0], dimensions[1], dimensions[2])
+		if kind in ["tree", "pine"]:
+			size = size.max(Vector3(size.y * 0.58, size.y, size.y * 0.58))
+		BuiltinModels.place(parent, model_kind, size, Vector3.UP * size.y * 0.5)
+		return
 	match kind:
-		"tree": _tree(parent)
-		"pine": _pine(parent)
 		"dead_tree": _dead_tree(parent)
-		"mushroom": _mushroom(parent)
-		"rock": _rock(parent, false)
-		"boulder": _rock(parent, true)
 		"wall": _wall(parent, false)
 		"ruined_wall": _wall(parent, true)
 		"tower": _tower(parent)
@@ -102,7 +108,10 @@ static func build_object(parent: Node3D, resource_id: String) -> void:
 		"pillar": _column(parent, true)
 		"arch": _arch(parent)
 		"bridge": _bridge(parent)
-		"crate": _crate(parent)
+		"crate":
+			var dimensions: Array = resource.size
+			var size := Vector3(dimensions[0], dimensions[1], dimensions[2])
+			BuiltinModels.place_prop(parent, "crate", size, Vector3.UP * size.y * 0.5)
 		"door": _door(parent)
 		"container": _container(parent)
 		"console": _console(parent)
@@ -113,7 +122,7 @@ static func build_object(parent: Node3D, resource_id: String) -> void:
 		"lantern": _torch(parent, true)
 		"ice_spire": _ice_spire(parent)
 		"crystal_cluster": _crystal_cluster(parent)
-		_: _rock(parent, false)
+		_: _rock(parent)
 
 static func build_collectible(parent: Node3D, resource_id: String, tint := Color.TRANSPARENT) -> MeshInstance3D:
 	var color := tint if tint.a > 0.0 else Color.from_string(str(ResourceCatalog.get_resource(resource_id).get("color", "48cfff")), Color.CYAN)
@@ -165,32 +174,28 @@ static func build_exit(parent: Node3D, resource_id: String) -> MeshInstance3D:
 	surface.name = "PortalSurface"
 	return surface
 
-static func _tree(parent: Node3D) -> void:
-	add_cylinder(parent, 0.28, 0.42, 3.5, Vector3(0, 1.75, 0), Color("61442f"))
-	add_sphere(parent, 1.35, Vector3(0, 3.9, 0), Color("2d7452"), Vector3(1.0, 0.82, 1.0))
-	add_sphere(parent, 0.95, Vector3(-0.65, 4.35, 0.2), Color("3b9564"), Vector3.ONE)
-	add_sphere(parent, 0.9, Vector3(0.7, 4.2, -0.2), Color("28684b"), Vector3.ONE)
-
-static func _pine(parent: Node3D) -> void:
-	add_cylinder(parent, 0.18, 0.28, 3.2, Vector3(0, 1.6, 0), Color("554235"))
-	add_cylinder(parent, 0.0, 1.25, 2.7, Vector3(0, 2.5, 0), Color("285d51"))
-	add_cylinder(parent, 0.0, 0.95, 2.3, Vector3(0, 3.6, 0), Color("347568"))
-	add_cylinder(parent, 0.0, 0.7, 1.8, Vector3(0, 4.45, 0), Color("c7e8e7"))
+static func build_nature(parent: Node3D, kind: String, size: Vector3, center: Vector3, color: Color, glow := false) -> void:
+	if BuiltinModels.place(parent, kind, size, center, color, glow):
+		return
+	var group := Node3D.new()
+	group.name = kind.capitalize()
+	parent.add_child(group)
+	_crystal_cluster(group, color)
+	# Fit the complete silhouette, including offset branches and tilted crystals.
+	var bounds := AABB()
+	for part: MeshInstance3D in group.get_children():
+		bounds = bounds.merge(part.transform * part.get_aabb())
+	group.scale = size / bounds.size
+	group.position = center - bounds.get_center() * group.scale
 
 static func _dead_tree(parent: Node3D) -> void:
 	add_cylinder(parent, 0.2, 0.38, 3.9, Vector3(0, 1.95, 0), Color("4b3c39"))
 	add_box(parent, Vector3(0.25, 2.0, 0.25), Vector3(0.45, 3.2, 0), Color("54423c"), Vector3(0, 0, -0.7))
 	add_box(parent, Vector3(0.22, 1.5, 0.22), Vector3(-0.4, 3.45, 0.1), Color("493936"), Vector3(0.2, 0, 0.8))
 
-static func _mushroom(parent: Node3D) -> void:
-	add_cylinder(parent, 0.2, 0.35, 1.55, Vector3(0, 0.78, 0), Color("d8c9ad"))
-	add_sphere(parent, 0.9, Vector3(0, 1.72, 0), Color("9159bd"), Vector3(1.0, 0.38, 1.0), 0.5)
-	for offset in [Vector3(0.3, 1.92, 0.2), Vector3(-0.35, 1.9, 0.05), Vector3(0.0, 1.9, -0.4)]:
-		add_sphere(parent, 0.08, offset, Color("c8f6ff"), Vector3.ONE, 2.0)
-
-static func _rock(parent: Node3D, large: bool) -> void:
-	var scale := Vector3(1.45, 1.1, 1.25) if large else Vector3(0.72, 0.62, 0.65)
-	var position := Vector3(0, 1.15, 0) if large else Vector3(0, 0.6, 0)
+static func _rock(parent: Node3D) -> void:
+	var scale := Vector3(0.72, 0.62, 0.65)
+	var position := Vector3(0, 0.6, 0)
 	add_sphere(parent, 1.0, position, Color("657078"), scale)
 	add_sphere(parent, 0.55, position + Vector3(0.55, 0.25, -0.25), Color("78838a"), scale * 0.65)
 
@@ -226,11 +231,6 @@ static func _bridge(parent: Node3D) -> void:
 	for x in [-2.3, -1.2, 0.0, 1.2, 2.3]:
 		add_box(parent, Vector3(0.12, 0.8, 0.12), Vector3(x, 0.55, -0.75), Color("a39b8b"))
 		add_box(parent, Vector3(0.12, 0.8, 0.12), Vector3(x, 0.55, 0.75), Color("a39b8b"))
-
-static func _crate(parent: Node3D) -> void:
-	add_box(parent, Vector3(1.15, 1.15, 1.15), Vector3(0, 0.58, 0), Color("765038"))
-	for y in [0.08, 1.07]:
-		add_box(parent, Vector3(1.25, 0.1, 1.25), Vector3(0, y, 0), Color("9a7048"))
 
 static func _door(parent: Node3D) -> void:
 	add_box(parent, Vector3(0.38, 2.75, 1.45), Vector3(0, 1.38, 0), Color("5c3f33"))
@@ -279,10 +279,15 @@ static func _ice_spire(parent: Node3D) -> void:
 	add_cylinder(parent, 0.05, 0.62, 3.4, Vector3(0, 1.7, 0), Color(0.50, 0.84, 0.96, 0.92), 0.15, 0.65)
 	add_cylinder(parent, 0.02, 0.32, 2.0, Vector3(0.48, 1.0, 0.18), Color("9edfff"), 0.1, 0.4)
 
-static func _crystal_cluster(parent: Node3D) -> void:
+static func _crystal_cluster(parent: Node3D, color := Color("65cffa")) -> void:
 	for item in [[Vector3.ZERO, 1.5, 0.3], [Vector3(0.35, 0, 0.2), 1.0, -0.25], [Vector3(-0.3, 0, 0.25), 0.85, 0.2]]:
 		var offset: Vector3 = item[0]
 		var height: float = item[1]
 		var tilt: float = item[2]
-		var crystal := add_cylinder(parent, 0.05, 0.28, height, offset + Vector3(0, height / 2.0, 0), Color("65cffa"), 0.15, 1.6)
-		crystal.rotation.z = tilt
+		var axis := Vector3.UP.rotated(Vector3.BACK, tilt)
+		var body := add_cylinder(parent, 0.23, 0.28, height * 0.78, offset + axis * height * 0.39, color.darkened(0.18), 0.14, 0.33)
+		body.mesh.radial_segments = 6
+		body.rotation.z = tilt
+		var tip := add_cylinder(parent, 0.0, 0.23, height * 0.22, offset + axis * height * 0.89, color, 0.09, 0.55)
+		tip.mesh.radial_segments = 6
+		tip.rotation.z = tilt

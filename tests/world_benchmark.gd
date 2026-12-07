@@ -24,6 +24,7 @@ func run() -> void:
 	if args.size() == 2 and args[0] == "verify":
 		await _verify_saved_case(output, int(args[1]))
 		return
+	await service.refresh_local_connection()
 	var first := int(args[0]) if args.size() == 2 else 1
 	var last := int(args[1]) if args.size() == 2 else cases.size()
 	var indices := range(first - 1, last)
@@ -36,9 +37,11 @@ func run() -> void:
 		var spec: Dictionary = cases[index]
 		print("START %02d %s" % [spec.id, spec.label])
 		var started := Time.get_ticks_msec()
-		var result := await service.generate_world(spec.prompt, {"size": "small", "density": "low", "difficulty": "normal"})
+		var options := {"size": "small", "density": "low", "difficulty": "normal"}
+		options.merge(spec.get("options", {}), true)
+		var result := await service.generate_world(spec.prompt, options)
 		var record := {"id": spec.id, "label": spec.label, "prompt": spec.prompt, "model": service.model, "attempts": result.attempts,
-			"seconds": (Time.get_ticks_msec() - started) / 1000.0, "run": output.get_file()}
+			"seconds": (Time.get_ticks_msec() - started) / 1000.0, "run": output.get_file(), "options": options}
 		if result.ok:
 			var world: Dictionary = result.world
 			record.valid = GeneratedWorldPlan.validate(world).valid
@@ -49,6 +52,7 @@ func run() -> void:
 			record.built = is_instance_valid(builder.player) and stats.objects == world.forms.size()
 			record.objective = AppState.objective_text()
 			record.world = world
+			record.visual_brief = result.get("visual_brief", {})
 			var geometry: Array = world.forms.map(func(form): return [form.shape, form.x, form.z, form.w, form.d, form.h, form.get("interior")])
 			geometry.sort_custom(func(a, b): return JSON.stringify(a) < JSON.stringify(b))
 			record.layout_fingerprint = JSON.stringify([world.map, geometry]).sha256_text()
@@ -85,6 +89,8 @@ func _verify_saved_case(output: String, index: int) -> void:
 		var interior = form.get("interior")
 		if not interior is Dictionary:
 			continue
+		if form.shape == "pyramid":
+			tested.pyramid_entry = await _verify_pyramid_entry(builder, world, form)
 		if interior.has("gate_after"):
 			tested.gate = await _verify_gate(builder, world, form)
 		if interior.get("floors", 1) == 2:
@@ -140,7 +146,7 @@ func _verify_gate(builder: WorldBuilder, world: Dictionary, form: Dictionary) ->
 
 func _verify_stairs(builder: WorldBuilder, world: Dictionary, form: Dictionary) -> bool:
 	var plan := InteriorPlan.new(form)
-	var opening := Stairs.opening(plan.footprint)
+	var opening := Stairs.opening(plan.footprint, form.interior.entrance)
 	var scale := float(world.map.cell_size)
 	var player := builder.player
 	player.rotation = Vector3.ZERO
@@ -155,6 +161,31 @@ func _verify_stairs(builder: WorldBuilder, world: Dictionary, form: Dictionary) 
 			break
 	Input.action_release("move_back")
 	return absf(player.position.y - Stairs.FLOOR_HEIGHT) < 0.15 and player.is_on_floor()
+
+func _verify_pyramid_entry(builder: WorldBuilder, world: Dictionary, form: Dictionary) -> bool:
+	var shell := builder.find_child("PyramidShell", true, false) as MeshInstance3D
+	var plan := InteriorPlan.new(form)
+	var inward := Vector3(plan.entrance.x - plan.approach.x, 0, plan.entrance.y - plan.approach.y)
+	var cell_size := float(world.map.cell_size)
+	var player := builder.player
+	player.position = _cell_position(world, Vector2(plan.approach) + Vector2.ONE * 0.5) + Vector3.UP * 0.025
+	player.look_at(player.position + inward)
+	player.velocity = Vector3.ZERO
+	for frame in 4:
+		await get_tree().physics_frame
+	var back := plan.rooms[-1]
+	if (plan.rooms[0].get_center() - plan.entrance).length_squared() > (back.get_center() - plan.entrance).length_squared():
+		back = plan.rooms[0]
+	Input.action_press("move_forward")
+	var reached := false
+	for frame in 360:
+		await get_tree().physics_frame
+		var map_point := Vector2(player.position.x, player.position.z) / cell_size + Vector2(world.map.width, world.map.depth) * 0.5
+		if back.has_point(Vector2i(map_point.floor())):
+			reached = true
+			break
+	Input.action_release("move_forward")
+	return shell != null and shell.mesh.get_aabb().size.y > float(form.h) * 0.8 and reached
 
 func _cell_position(world: Dictionary, cell: Vector2) -> Vector3:
 	var center := Vector2(float(world.map.width), float(world.map.depth)) * 0.5

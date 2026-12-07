@@ -7,9 +7,15 @@ var blocked := {}
 var free := {}
 
 func _init(width: int, depth: int, obstacles: Array[Rect2i]) -> void:
+	var bounds := Rect2i(0, 0, width, depth)
 	var x_edges := {0: true, width: true}
 	var z_edges := {0: true, depth: true}
+	var clipped: Array[Rect2i] = []
 	for rect in obstacles:
+		rect = rect.intersection(bounds)
+		if not rect.has_area():
+			continue
+		clipped.append(rect)
 		x_edges[rect.position.x] = true
 		x_edges[rect.end.x] = true
 		z_edges[rect.position.y] = true
@@ -18,7 +24,7 @@ func _init(width: int, depth: int, obstacles: Array[Rect2i]) -> void:
 	zs = z_edges.keys()
 	xs.sort()
 	zs.sort()
-	for rect in obstacles:
+	for rect in clipped:
 		for x in range(xs.bsearch(rect.position.x), xs.bsearch(rect.end.x)):
 			for z in range(zs.bsearch(rect.position.y), zs.bsearch(rect.end.y)):
 				blocked[Vector2i(x, z)] = true
@@ -34,12 +40,17 @@ func region_of(cell: Vector2i) -> Vector2i:
 func reachable(start: Vector2i) -> Dictionary:
 	return GridPathfinder.reachable(xs.size() - 1, zs.size() - 1, blocked, region_of(start))
 
+func region_bounds(region: Vector2i) -> Rect2i:
+	var origin := Vector2i(xs[region.x], zs[region.y])
+	return Rect2i(origin, Vector2i(xs[region.x + 1], zs[region.y + 1]) - origin)
+
 func nearest(origin: Vector2i, regions: Dictionary, occupied: Dictionary, within := Rect2i()) -> Vector2i:
 	var best := Vector2i(-1, -1)
 	var best_distance := 9223372036854775807
 	for region: Vector2i in regions:
-		var lo := Vector2i(xs[region.x], zs[region.y])
-		var hi := Vector2i(xs[region.x + 1] - 1, zs[region.y + 1] - 1)
+		var rect := region_bounds(region)
+		var lo := rect.position
+		var hi := rect.end - Vector2i.ONE
 		if within.has_area():
 			lo = lo.max(within.position)
 			hi = hi.min(within.end - Vector2i.ONE)

@@ -10,6 +10,10 @@ if ([string]::IsNullOrWhiteSpace($GodotPath)) {
     if ($candidate) { $GodotPath = $candidate.Source }
 }
 if ([string]::IsNullOrWhiteSpace($GodotPath)) {
+    $installed = Join-Path $env:LOCALAPPDATA 'Programs\Godot\Godot_v4.7.2-stable_win64_console.exe'
+    if (Test-Path $installed) { $GodotPath = $installed }
+}
+if ([string]::IsNullOrWhiteSpace($GodotPath)) {
     $portable = Join-Path $env:LOCALAPPDATA 'Temp\opencode\ai-world-tools\godot\Godot_v4.7.2-stable_win64_console.exe'
     if (Test-Path $portable) { $GodotPath = $portable }
 }

@@ -18,7 +18,7 @@ static func generate(description: String, options: Dictionary = {}) -> Dictionar
 	var width := maxi(WorldValidator.MIN_MAP, bounds.x)
 	var depth := maxi(WorldValidator.MIN_MAP, bounds.y)
 	var seed_value := absi(description.hash())
-	seed_value = int((seed_value + int(options.get("seed_offset", 0))) % 2147483647)
+	seed_value = posmod(seed_value + posmod(int(options.get("seed_offset", 0)), 2147483647), 2147483647)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var theme_data: Dictionary = THEME_DATA[theme]
@@ -30,6 +30,7 @@ static func generate(description: String, options: Dictionary = {}) -> Dictionar
 	for cell in [start] + targets + [exit_cell, exit_cell + Vector2i(0, 1)]:
 		occupied[cell] = true
 	var objects: Array = []
+	var solids: Array[Rect2i] = []
 	var density := str(options.get("density", "medium"))
 	side = maxi(width, depth)
 	var counts := {"low": int(side * 0.85), "medium": int(side * 1.35), "high": int(side * 2.0)}
@@ -45,6 +46,11 @@ static func generate(description: String, options: Dictionary = {}) -> Dictionar
 		var origin := Vector2i(rng.randi_range(1, width - footprint.x - 1), rng.randi_range(1, depth - footprint.y - 1))
 		if not _can_place(origin, footprint, occupied, protected):
 			continue
+		if ResourceCatalog.is_blocking(resource_id):
+			var area := Rect2i(origin, footprint)
+			if solids.any(func(other): return other.grow(1).intersects(area)):
+				continue
+			solids.append(area)
 		objects.append({"resource_id": resource_id, "cell_x": origin.x, "cell_z": origin.y, "rotation": rotation})
 		for x in range(origin.x, origin.x + footprint.x):
 			for z in range(origin.y, origin.y + footprint.y):

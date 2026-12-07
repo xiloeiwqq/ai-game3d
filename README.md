@@ -9,6 +9,8 @@
 
 В режиме ИИ подключённая модель создаёт планировку, геометрию, материалы, освещение и цели по описанию. Сюжетная генерация создаёт последовательность действий, реплики персонажей и варианты финала по запросу. Офлайн-режим использует процедурный генератор и каталог.
 
+Деревья, грибы, скалы и шесть материалов входят в комплект игры и применяются автоматически. Для земли используется лесная подстилка, песок, снег или каменистый грунт в зависимости от описания. Дерево и камень также получают фактуру. Если в правилах выбрана своя текстура земли, игра применяет её вместо стандартной. [Источники и лицензии](assets/builtin/ATTRIBUTION.txt)
+
 ## Быстрый запуск
 
 ### Готовая Windows-сборка
@@ -16,7 +18,7 @@
 Запустите:
 
 ```text
-build/windows/AIWorldGenerator-v7.exe
+build/windows/AIWorldGenerator-v13.exe
 ```
 
 Либо дважды щёлкните `run_game.bat`: он сначала ищет готовую сборку, затем установленный Godot.
@@ -80,7 +82,7 @@ godot4 --path .
 $env:AI_WORLD_API_URL = "https://api.openai.com/v1/chat/completions"
 $env:AI_WORLD_API_KEY = "ваш-секретный-ключ"
 $env:AI_WORLD_MODEL = "gpt-4o-mini"
-./build/windows/AIWorldGenerator-v7.exe
+./build/windows/AIWorldGenerator-v13.exe
 ```
 
 Поддерживается OpenAI-compatible формат `chat/completions`, в том числе локальные серверы:
@@ -88,7 +90,7 @@ $env:AI_WORLD_MODEL = "gpt-4o-mini"
 ```powershell
 $env:AI_WORLD_API_URL = "http://127.0.0.1:11434/v1/chat/completions"
 $env:AI_WORLD_MODEL = "ваша-модель"
-./build/windows/AIWorldGenerator-v7.exe
+./build/windows/AIWorldGenerator-v13.exe
 ```
 
 Внешние незашифрованные `http://` адреса запрещены; HTTP разрешён только для `localhost`/`127.0.0.1`. Подробности: [`docs/API_SETUP.md`](docs/API_SETUP.md).
@@ -137,7 +139,7 @@ $env:AI_WORLD_MODEL = "ваша-модель"
 ./tools/build_windows.ps1 -GodotPath "C:\path\to\Godot_v4.7.2-stable_win64_console.exe"
 ```
 
-Результат: `build/windows/AIWorldGenerator-v7.exe`.
+Результат: `build/windows/AIWorldGenerator-v13.exe`.
 
 Для локальной генерации через Ollama откройте `run_game_local.bat`.
 

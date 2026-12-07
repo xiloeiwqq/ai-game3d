@@ -32,15 +32,25 @@ static func errors(world: Dictionary, rules: Dictionary) -> Array[String]:
 	for feature in rules.get("features", []):
 		var matching := 0
 		for form in world.forms:
-			if _matches(form, feature):
+			if _matches(form, feature, world.forms):
 				matching += 1
 		if matching < int(feature.count):
 			result.append("Добавь запрошенные формы (%s, %s, минимум %d)." % [feature.shape, feature.surface, feature.count])
 	if rules.get("opposite_ends", false):
 		var axis := 0 if world.map.width >= world.map.depth else 1
 		var extent := int(world.map.width) if axis == 0 else int(world.map.depth)
-		var start := _cell(world.player_start)[axis]
-		var goal := _cell(world.exit)[axis] if world.exit is Dictionary else start
+		var start_cell := _cell(world.player_start)
+		var goal_cell := _cell(world.exit) if world.exit is Dictionary else start_cell
+		var lane := (start_cell[1 - axis] + goal_cell[1 - axis]) / 2.0
+		for side in [-1, 1]:
+			var wall: bool = world.forms.any(func(form):
+				var area := _area(form)
+				return form.solid and float(form.h) >= 2.5 and area.size[axis] >= extent / 2 and (area.get_center()[1 - axis] - lane) * side > 0)
+			if not wall:
+				result.append("Нужны две протяжённые стены каньона по разные стороны маршрута.")
+				break
+		var start := start_cell[axis]
+		var goal := goal_cell[axis]
 		if mini(start, goal) > extent / 5 or maxi(start, goal) < extent - 1 - extent / 5:
 			result.append("Старт и выход должны находиться у противоположных концов каньона.")
 	if rules.get("narrow_exit", false) and not _has_narrow_exit(world):
@@ -66,6 +76,8 @@ static func reserve_access(world: Dictionary, bounds: Vector2i, building: Dictio
 	for form in world.forms:
 		if not form is Dictionary or is_same(form, building) or not _coordinates(form):
 			continue
+		if form.has("model") and not form.get("solid", false):
+			continue
 		var area := _area(form)
 		if not area.intersects(approach) and not area.intersects(plan.footprint):
 			continue
@@ -77,19 +89,19 @@ static func reserve_access(world: Dictionary, bounds: Vector2i, building: Dictio
 			continue
 		if float(form.get("y", 0.0)) >= float(building.h) - 0.25:
 			continue
-		if area.size.x >= bounds.x * 0.8 and area.size.y >= bounds.y * 0.8:
+		if not form.has("model") and area.size.x >= bounds.x * 0.8 and area.size.y >= bounds.y * 0.8:
 			_place(form, "box", str(form.get("surface", "stone")), area, 0.07, str(form.get("color", "#697176")), false)
 			continue
 		var size := area.size.max(Vector2i.ONE)
 		var position := Vector2i(-1, -1)
 		if bounds.x >= size.x and bounds.y >= size.y:
-			position = _free_footprint(world, bounds, size, area.position, Rect2i(), [approach], false, form)
+			position = free_footprint(world, bounds, size, area.position, Rect2i(), [approach], false, form)
 		if position.x < 0:
 			size = size.min((bounds / 3).max(Vector2i.ONE))
-			position = _free_footprint(world, bounds, size, area.position, Rect2i(), [approach], false, form)
+			position = free_footprint(world, bounds, size, area.position, Rect2i(), [approach], false, form)
 		if position.x >= 0:
 			form.merge({"x": position.x, "z": position.y, "w": size.x, "d": size.y}, true)
-		elif form.get("interior") == null:
+		elif form.get("interior") == null and not form.has("model"):
 			_place(form, "box", str(form.get("surface", "stone")), area, 0.07, str(form.get("color", "#697176")), false)
 
 static func _shape_crater_rim(forms: Array, bounds: Vector2i) -> void:
@@ -102,6 +114,10 @@ static func _shape_crater_rim(forms: Array, bounds: Vector2i) -> void:
 		if form.get("surface") in ["water", "lava", "wood"] or float(form.get("h", 0.0)) < 1.8:
 			continue
 		if shape == "cone" or ((shape == "box" or shape in GeneratedWorldPlan.LANDMARKS) and edge <= 1):
+			var rim_size := (bounds / 4).max(Vector2i.ONE)
+			var size := area.size.min(rim_size).max(Vector2i.ONE)
+			var position := area.position.clamp(Vector2i.ZERO, bounds - size)
+			area = Rect2i(position, size)
 			_place(form, "cone", "stone", area, float(form.h), "#2f3034", true)
 		elif shape in GeneratedWorldPlan.LANDMARKS:
 			_place(form, "boulder", "stone", area, float(form.h), "#3d3c40", true)
@@ -125,7 +141,7 @@ static func _place_dry_start(world: Dictionary, bounds: Vector2i) -> void:
 		world.player_start = _marker(dry, world.player_start)
 
 static func _supply_feature(world: Dictionary, bounds: Vector2i, feature: Dictionary) -> void:
-	var existing: Array = world.forms.filter(func(form): return _matches(form, feature))
+	var existing: Array = world.forms.filter(func(form): return _matches(form, feature, world.forms))
 	for index in range(existing.size(), int(feature.count)):
 		if world.forms.size() >= 60:
 			return
@@ -133,14 +149,29 @@ static func _supply_feature(world: Dictionary, bounds: Vector2i, feature: Dictio
 		if bounds.x < size.x or bounds.y < size.y:
 			return
 		var anchor := Vector2i(bounds.x * (index + 1) / (int(feature.count) + 1), bounds.y * (1 + (index % 2)) / 3)
-		var position := _free_footprint(world, bounds, size, anchor)
+		var position := free_footprint(world, bounds, size, anchor)
 		if position.x < 0:
 			return
 		var color: String = feature.color
 		_append(world.forms, str(feature.shape), str(feature.surface), Rect2i(position, size), float(feature.height), color, bool(feature.solid))
 
-static func _matches(form: Variant, feature: Dictionary) -> bool:
-	return form is Dictionary and form.get("shape") == feature.shape and form.get("surface", "stone") == feature.surface and float(form.get("h", 0.0)) >= float(feature.minimum_height)
+static func _matches(form: Variant, feature: Dictionary, forms: Array) -> bool:
+	if not form is Dictionary or form.get("shape") != feature.shape or form.get("surface", "stone") != feature.surface:
+		return false
+	if not _coordinates(form):
+		return false
+	var height = form.get("h")
+	if not (height is int or height is float) or not is_finite(float(height)):
+		return false
+	if height < feature.minimum_height or height > feature.get("maximum_height", INF):
+		return false
+	if feature.has("minimum_span") and maxi(int(form.w), int(form.d)) < feature.minimum_span:
+		return false
+	if feature.get("outdoors", false):
+		var footprint := _area(form)
+		return not forms.any(func(building):
+			return building is Dictionary and building.get("interior") is Dictionary and _coordinates(building) and footprint.intersects(_area(building)))
+	return true
 
 static func _align_corridor(world: Dictionary, bounds: Vector2i) -> void:
 	var axis := 0 if bounds.x >= bounds.y else 1
@@ -155,8 +186,8 @@ static func _align_corridor(world: Dictionary, bounds: Vector2i) -> void:
 	world.player_start = _marker(_point(axis, span - 2 if reverse else 1, center), world.player_start)
 	world.exit = _marker(_point(axis, 1 if reverse else span - 2, center), world.exit)
 	var sides: Array[Rect2i] = [
-		_axis_rect(axis, 0, center - 3, span, 2),
-		_axis_rect(axis, 0, center + 2, span, 2)
+		_axis_rect(axis, 1, center - 3, span - 2, 2),
+		_axis_rect(axis, 1, center + 2, span - 2, 2)
 	]
 	var updated: Array[Dictionary] = []
 	for side in sides:
@@ -231,19 +262,19 @@ static func _spread_items(world: Dictionary, bounds: Vector2i) -> void:
 			continue
 		var location := _cell(item)
 		if selected.any(func(zone): return zone.has_point(location)):
-			var candidate := _free_footprint(world, bounds, Vector2i.ONE, location, Rect2i(), selected)
+			var candidate := free_footprint(world, bounds, Vector2i.ONE, location, Rect2i(), selected)
 			if candidate.x >= 0:
 				location = candidate
 				item.x = candidate.x
 				item.z = candidate.y
 		selected.append(Rect2i(location - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1)))
 
-static func _free_footprint(world: Dictionary, bounds: Vector2i, size: Vector2i, origin: Vector2i, within := Rect2i(), extra: Array[Rect2i] = [], ignore_exit := false, skip := {}) -> Vector2i:
+static func free_footprint(world: Dictionary, bounds: Vector2i, size: Vector2i, origin: Vector2i, within := Rect2i(), extra: Array[Rect2i] = [], ignore_exit := false, skip := {}) -> Vector2i:
 	var last := bounds - size
 	var obstacles: Array[Rect2i] = []
 	var allowed := Rect2i(Vector2i.ZERO, last + Vector2i.ONE)
 	for form in world.forms:
-		if not form is Dictionary or is_same(form, skip) or not _coordinates(form):
+		if not form is Dictionary or is_same(form, skip) or form.get("shape") == "island_sea" or not _coordinates(form):
 			continue
 		if float(form.get("h", 0.0)) < 0.15 and form.get("surface") not in ["water", "lava"]:
 			continue

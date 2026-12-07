@@ -1,6 +1,8 @@
 extends RefCounted
 
-static func build(root: Node3D, kind: String, size: Vector3, position: Vector3, color: Color) -> void:
+const StoryBeacon := preload("res://scripts/gameplay/story_beacon.gd")
+
+static func build(root: Node3D, kind: String, size: Vector3, position: Vector3, color: Color, beacon_after := 0) -> void:
 	var landmark := Node3D.new()
 	landmark.name = kind.capitalize()
 	landmark.position = position - Vector3.UP * size.y * 0.5
@@ -10,6 +12,28 @@ static func build(root: Node3D, kind: String, size: Vector3, position: Vector3, 
 	var accent := color.lerp(Color("cbb598"), 0.48)
 	var roof := color.lerp(Color("273b42"), 0.49)
 	var frame := accent.darkened(0.32)
+	if kind == "castle":
+		_castle(landmark, size, color, accent)
+		return
+	if kind == "tower":
+		var radius := minf(size.x, size.z) * 0.41
+		var gallery := clampf(size.y * 0.13, 0.5, 2.4)
+		var top := Vector3.UP * size.y
+		VisualFactory.add_cylinder(landmark, radius * 1.07, radius, 0.16, top, roof)
+		if beacon_after > 0:
+			var beacon := StoryBeacon.new()
+			beacon.name = "LighthouseBeacon"
+			beacon.position = top + Vector3.UP * gallery * 0.57
+			beacon.configure(radius, beacon_after)
+			landmark.add_child(beacon)
+		else:
+			VisualFactory.add_cylinder(landmark, radius * 0.73, radius * 0.73, gallery, top + Vector3.UP * gallery * 0.5, Color("ffe6a5"), 0.08, 1.4)
+		for i in 8:
+			var angle := TAU * i / 8.0
+			var post := top + Vector3(cos(angle) * radius * 0.77, gallery * 0.5, sin(angle) * radius * 0.77)
+			VisualFactory.add_cylinder(landmark, 0.055, 0.055, gallery, post, frame)
+		VisualFactory.add_cylinder(landmark, 0.04, radius, gallery * 0.7, top + Vector3.UP * gallery * 1.35, roof)
+		return
 	var glass := Color("79aebb") if kind in ["greenhouse", "observatory"] else Color("e6b97b")
 	var proportions: Vector2 = {"station": Vector2(0.54, 0.61), "market": Vector2(0.70, 0.47), "greenhouse": Vector2(0.8, 0.66), "observatory": Vector2(0.38, 0.42)}.get(kind, Vector2(0.48, 0.55))
 	var roof_height := clampf(size.y * 0.13, 0.12, 1.3)
@@ -49,6 +73,33 @@ static func build(root: Node3D, kind: String, size: Vector3, position: Vector3, 
 	_batch(landmark, "LitWindows", lit_panes, VisualFactory.material(glass, 0.07, 0.31, 0.42))
 	_batch(landmark, "Sills", bands, VisualFactory.material(accent, 0.02, 0.66))
 
+static func _castle(root: Node3D, size: Vector3, stone: Color, trim: Color) -> void:
+	var radius := clampf(minf(size.x, size.z) * 0.14, 0.34, 1.65)
+	var extra := clampf(size.y * 0.40, 0.70, 2.8)
+	var cap_height := size.y + extra
+	for x in [-1, 1]:
+		for z in [-1, 1]:
+			var corner := Vector3(x * (size.x * 0.5 - radius), 0, z * (size.z * 0.5 - radius))
+			var turret := VisualFactory.add_cylinder(root, radius * 0.90, radius, cap_height, corner + Vector3.UP * cap_height * 0.5, stone.darkened(0.16))
+			turret.mesh.radial_segments = 24
+			VisualFactory.add_cylinder(root, radius, radius * 0.90, 0.17, corner + Vector3.UP * cap_height, trim.darkened(0.24))
+			for index in 8:
+				var angle := TAU * index / 8.0
+				var cap := corner + Vector3(cos(angle) * radius * 0.81, cap_height + 0.26, sin(angle) * radius * 0.81)
+				VisualFactory.add_box(root, Vector3(radius * 0.40, 0.38, radius * 0.40), cap, trim, Vector3(0, -angle, 0))
+	for edge in 4:
+		var along := Vector3.RIGHT if edge % 2 == 0 else Vector3.BACK
+		var outward := [Vector3.BACK, Vector3.LEFT, Vector3.FORWARD, Vector3.RIGHT][edge] as Vector3
+		var span := size.x if edge % 2 == 0 else size.z
+		var across := size.z if edge % 2 == 0 else size.x
+		var wall := outward * (across * 0.5 - 0.14) + Vector3.UP * size.y
+		var count := clampi(int((span - radius * 4.0) / 0.92), 1, 26)
+		var bay := maxf(0.32, span - radius * 4.0) / count
+		for index in count:
+			var position := wall + along * (index - (count - 1) * 0.5) * bay + Vector3.UP * 0.23
+			var tooth := Vector3(bay * 0.55, 0.46, 0.28) if edge % 2 == 0 else Vector3(0.28, 0.46, bay * 0.55)
+			VisualFactory.add_box(root, tooth, position, trim.darkened(0.22))
+
 static func build_roof(root: Node3D, kind: String, size: Vector3, ground_center: Vector3, color: Color) -> void:
 	var mount := Node3D.new()
 	mount.position = ground_center
@@ -60,10 +111,14 @@ static func _build_roof(root: Node3D, kind: String, size: Vector3, rise: float, 
 	var lip := minf(0.23, minf(size.x, size.z) * 0.12)
 	VisualFactory.add_box(root, Vector3(size.x + lip * 2, 0.16, size.z + lip * 2), base + Vector3.UP * 0.07, roof)
 	match kind:
-		"tower":
-			var diameter := minf(size.x, size.z) * 0.62
-			VisualFactory.add_cylinder(root, diameter * 0.46, diameter * 0.5, rise * 1.9, base + Vector3.UP * rise, glass, 0.2, 1.3)
-			VisualFactory.add_cylinder(root, 0.06, diameter * 0.56, rise, base + Vector3.UP * rise * 2.5, roof, 0.3)
+		"cabin":
+			var gable := MeshInstance3D.new()
+			var mesh := PrismMesh.new()
+			mesh.size = Vector3(size.x + 0.43, size.x * 0.29, size.z + 0.58)
+			gable.mesh = mesh
+			gable.position = base + Vector3.UP * mesh.size.y * 0.5
+			gable.material_override = VisualFactory.material(Color("493126").lerp(roof, 0.42))
+			root.add_child(gable)
 		"observatory":
 			var diameter := minf(size.x, size.z) * 0.78
 			VisualFactory.add_cylinder(root, diameter * 0.5, diameter * 0.5, rise * 0.46, base + Vector3.UP * rise * 0.23, trim, 0.35)

@@ -1,57 +1,32 @@
 extends RefCounted
 
-static func person(root: Node3D, name: String) -> void:
-	var seed_value := hash(name.to_lower())
-	var coats := [Color("355d68"), Color("68453f"), Color("555d3b"), Color("444d6b"), Color("5c4f69"), Color("726043")]
-	var scarves := [Color("c1a367"), Color("b4724e"), Color("9c535a"), Color("7eb2b1"), Color("a19bba")]
-	var skins := [Color("deb69a"), Color("b88264"), Color("9e6f55"), Color("c39378")]
-	var coat: Color = coats[seed_value % coats.size()]
-	var scarf: Color = scarves[(seed_value >> 3) % scarves.size()]
-	var skin: Color = skins[(seed_value >> 6) % skins.size()]
-	var hair := Color("392b29").lerp(coat, 0.19)
-	var trousers := coat.darkened(0.45)
-	var boots := Color("2a2422")
-	VisualFactory.add_capsule(root, 0.255, 0.75, Vector3(0, 1.13, 0), coat)
-	VisualFactory.add_cylinder(root, 0.236, 0.265, 0.27, Vector3(0, 0.87, 0), coat.darkened(0.13))
-	VisualFactory.add_cylinder(root, 0.15, 0.17, 0.12, Vector3(0, 1.49, 0), scarf)
-	VisualFactory.add_box(root, Vector3(0.09, 0.29, 0.032), Vector3(0.10, 1.36, 0.21), scarf, Vector3(0, 0, -0.16))
-	VisualFactory.add_box(root, Vector3(0.018, 0.46, 0.027), Vector3(0, 1.08, 0.244), coat.darkened(0.32))
-	for direction in [-1, 1]:
-		var side := float(direction)
-		var leg_x := side * 0.125
-		VisualFactory.add_capsule(root, 0.104, 0.65, Vector3(leg_x, 0.44, 0), trousers)
-		VisualFactory.add_box(root, Vector3(0.18, 0.145, 0.31), Vector3(leg_x, 0.083, 0.055), boots)
-		var shoulder := VisualFactory.add_sphere(root, 0.13, Vector3(side * 0.271, 1.31, 0), coat.lightened(0.07))
-		shoulder.scale.y = 1.12
-		VisualFactory.add_capsule(root, 0.091, 0.51, Vector3(side * 0.322, 1.10, 0.015), coat.darkened(0.07))
-		VisualFactory.add_cylinder(root, 0.086, 0.086, 0.07, Vector3(side * 0.322, 0.89, 0.015), coat.darkened(0.24))
-		VisualFactory.add_sphere(root, 0.069, Vector3(side * 0.322, 0.832, 0.023), skin)
-		VisualFactory.add_sphere(root, 0.039, Vector3(side * 0.151, 1.695, 0.014), skin.darkened(0.06))
-		VisualFactory.add_box(root, Vector3(0.057, 0.026, 0.018), Vector3(side * 0.062, 1.736, 0.151), Color("d9cbbc"))
-		VisualFactory.add_box(root, Vector3(0.021, 0.025, 0.011), Vector3(side * 0.061, 1.735, 0.163), Color("24252a"))
-		VisualFactory.add_box(root, Vector3(0.071, 0.018, 0.016), Vector3(side * 0.06, 1.777, 0.149), hair)
-	for index in 3:
-		VisualFactory.add_sphere(root, 0.019, Vector3(0.028, 0.99 + index * 0.091, 0.257), Color("b8a07b"))
-	VisualFactory.add_sphere(root, 0.164, Vector3(0, 1.703, 0), skin, Vector3(0.92, 1.14, 0.94))
-	VisualFactory.add_sphere(root, 0.035, Vector3(0, 1.696, 0.149), skin)
-	VisualFactory.add_sphere(root, 0.174, Vector3(0, 1.797, -0.027), hair, Vector3(0.96, 0.60, 0.96))
-	VisualFactory.add_sphere(root, 0.176, Vector3(0, 1.698, -0.078), hair, Vector3(0.91, 1.07, 0.51))
-	VisualFactory.add_box(root, Vector3(0.075, 0.016, 0.009), Vector3(0, 1.641, 0.151), skin.darkened(0.28))
+const MODELS := preload("res://scripts/generation/builtin_models.gd")
+
 
 static func prop(root: Node3D, action: String, name: String, display := "") -> MeshInstance3D:
 	var title := name.to_lower()
 	if "радио" in title or "приёмник" in title or "приемник" in title or "антен" in title:
 		return _radio(root)
 	if action == "read":
+		if display == "inscription":
+			VisualFactory.add_box(root, Vector3(1.05, 0.26, 0.62), Vector3(0, 0.13, 0), Color("705840"))
+			VisualFactory.add_box(root, Vector3(0.94, 1.25, 0.23), Vector3(0, 0.88, 0), Color("aa8660"))
+			var engraving := Label3D.new()
+			engraving.text = "◆  ◇  ◆\n—  ◇  —\n" + name
+			engraving.font_size = 34
+			engraving.pixel_size = 0.003
+			engraving.modulate = Color("513b2b")
+			engraving.position = Vector3(0, 0.99, 0.118)
+			root.add_child(engraving)
+			return null
 		if display == "workbench":
 			VisualFactory.add_box(root, Vector3(1.18, 0.10, 0.72), Vector3(0, 0.94, 0), Color("996745"))
 			for direction in [-1, 1]:
 				VisualFactory.add_box(root, Vector3(0.12, 0.89, 0.58), Vector3(float(direction) * 0.47, 0.445, 0), Color("573a29"))
 			VisualFactory.add_box(root, Vector3(0.26, 0.032, 0.39), Vector3(-0.32, 1.008, -0.01), Color("adc9de"), Vector3(0, -0.13, 0))
-			VisualFactory.add_box(root, Vector3(0.13, 0.085, 0.26), Vector3(0.42, 1.035, -0.12), Color("65747a"), Vector3(0, 0.2, 0), 0.55)
+			MODELS.place_prop(root, "desk_lamp", Vector3(0.15, 0.30, 0.24), Vector3(0.42, 1.14, -0.12))
 		else:
-			VisualFactory.add_box(root, Vector3(0.58, 0.92, 0.50), Vector3(0, 0.46, 0), Color("594134"))
-			VisualFactory.add_box(root, Vector3(0.68, 0.07, 0.61), Vector3(0, 0.945, 0), Color("996d48"))
+			MODELS.place_prop(root, "table", Vector3(0.78, 0.99, 0.72), Vector3.UP * 0.495)
 		var angle := Vector3(0.0, 0.13, -0.08)
 		VisualFactory.add_box(root, Vector3(0.49, 0.055, 0.35), Vector3(0, 1.017, 0), Color("692e2b"), angle)
 		VisualFactory.add_box(root, Vector3(0.45, 0.062, 0.31), Vector3(0, 1.04, 0), Color("e0c69b"), angle)

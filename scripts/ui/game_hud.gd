@@ -3,7 +3,6 @@ extends Control
 
 signal resume_requested
 signal menu_requested
-signal dialogue_toggled(opened: bool)
 
 const Figma := preload("res://scripts/ui/figma_ui.gd")
 
@@ -15,7 +14,13 @@ var pause_overlay: Control
 var world_name_label: Label
 var mode_label: Label
 var objective_label: Label
-var dialogue_overlay: Control
+var interaction_panel: PanelContainer
+var _interaction_title: Label
+var _interaction_text: Label
+var _interaction_key: Label
+var _interaction_choices: VBoxContainer
+var _interaction_step := -1
+var _interaction_action := ""
 var guide: Label
 var player: FPSPlayer
 var world_builder: WorldBuilder
@@ -25,12 +30,14 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	theme = UIFactory.game_theme()
 	_build_hud()
+	_build_interaction_panel()
 	_build_pause()
 	AppState.collection_changed.connect(_on_collection_changed)
 	AppState.toast_requested.connect(show_toast)
-	AppState.story_opened.connect(_open_dialogue)
-	AppState.discovery_opened.connect(_open_dialogue.bind(true))
+	AppState.story_opened.connect(_open_interaction)
+	AppState.discovery_opened.connect(_open_interaction.bind(true))
 	AppState.story_changed.connect(_update_objective)
+	AppState.world_reset.connect(_close_interaction)
 	_on_collection_changed(AppState.collected_ids.size(), AppState.required_collectibles())
 
 func _build_hud() -> void:
@@ -92,6 +99,7 @@ func _build_hud() -> void:
 	add_child(hint_center)
 	hint_label = UIFactory.label("", 15, Color.WHITE)
 	hint_label.add_theme_stylebox_override("normal", UIFactory.style(Color(0.02, 0.04, 0.08, 0.74), 8))
+	hint_label.hide()
 	hint_center.add_child(hint_label)
 	var toast_center := CenterContainer.new()
 	toast_center.anchor_left = 0.2
@@ -134,53 +142,106 @@ func _build_pause() -> void:
 func _update_objective() -> void:
 	objective_label.text = AppState.objective_text()
 
-func is_dialogue_open() -> bool:
-	return is_instance_valid(dialogue_overlay)
-
-func _open_dialogue(stage: Dictionary, discovery := false) -> void:
-	if is_dialogue_open() or is_paused():
-		return
-	dialogue_overlay = Control.new()
-	UIFactory.full_rect(dialogue_overlay)
-	add_child(dialogue_overlay)
-	UIFactory.overlay(dialogue_overlay, 0.65)
-	var center := CenterContainer.new()
-	UIFactory.full_rect(center)
-	dialogue_overlay.add_child(center)
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size.x = 560
-	center.add_child(panel)
-	var margin := UIFactory.make_margin(28, 24, 28, 24)
-	panel.add_child(margin)
+func _build_interaction_panel() -> void:
+	var dock := VBoxContainer.new()
+	UIFactory.full_rect(dock)
+	dock.offset_left = 24
+	dock.offset_right = -24
+	dock.offset_bottom = -52
+	dock.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
+	add_child(dock)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	dock.add_child(spacer)
+	interaction_panel = PanelContainer.new()
+	interaction_panel.name = "InteractionPanel"
+	interaction_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	interaction_panel.add_theme_stylebox_override("panel", UIFactory.style(Color(0.02, 0.04, 0.08, 0.96), 16, Color("40536b"), 1))
+	dock.add_child(interaction_panel)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
-	margin.add_child(box)
-	box.add_child(UIFactory.label(str(stage.target).capitalize(), 24, UIFactory.CYAN))
-	var line := UIFactory.label(stage.text, 19, Color.WHITE)
-	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(line)
-	var story: Dictionary = AppState.current_world.get("story", {})
-	if not discovery and AppState.story_step == story.stages.size() - 1 and not story.endings.is_empty():
-		for index in story.endings.size():
-			var button := UIFactory.button(story.endings[index].choice, 46)
-			button.pressed.connect(_resolve_dialogue.bind(index))
-			box.add_child(button)
-	else:
-		var button := UIFactory.button("ЗАКРЫТЬ" if discovery else "ПРОДОЛЖИТЬ", 46)
-		button.pressed.connect(_resolve_dialogue.bind(-1, not discovery))
-		box.add_child(button)
-	dialogue_toggled.emit(true)
+	box.add_theme_constant_override("separation", 8)
+	interaction_panel.add_child(box)
+	_interaction_title = UIFactory.label("", 18, UIFactory.CYAN)
+	_interaction_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_interaction_title)
+	_interaction_text = UIFactory.label("", 21)
+	_interaction_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_interaction_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_interaction_text)
+	_interaction_choices = VBoxContainer.new()
+	box.add_child(_interaction_choices)
+	_interaction_key = UIFactory.label("", 15, UIFactory.MUTED.lightened(0.20))
+	_interaction_key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_interaction_key)
+	interaction_panel.hide()
+	resized.connect(_resize_interaction_panel)
+	_resize_interaction_panel()
 
-func _resolve_dialogue(choice: int, advance := true) -> void:
-	var overlay := dialogue_overlay
-	dialogue_overlay = null
-	overlay.queue_free()
-	dialogue_toggled.emit(false)
+func _resize_interaction_panel() -> void:
+	interaction_panel.custom_minimum_size.x = minf(700.0, maxf(0.0, size.x - 48.0))
+
+func _open_interaction(stage: Dictionary, discovery := false) -> void:
+	if not _interaction_action.is_empty() or is_paused() or timer_frozen:
+		return
+	_interaction_step = -1 if discovery else AppState.story_step
+	_interaction_action = "read" if discovery else stage.action
+	_interaction_title.text = str(stage.target)
+	_interaction_text.text = " ".join(str(stage.text).split("\n", false))
+	var story: Dictionary = AppState.current_world.get("story", {})
+	var endings: Array = story.endings if not discovery and _interaction_step == story.stages.size() - 1 else []
+	for index in endings.size():
+		var choice := UIFactory.label("%d   %s" % [index + 1, endings[index].choice], 17)
+		choice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var style := UIFactory.style(Color("17283a"), 8)
+		style.set_content_margin_all(8.0)
+		choice.add_theme_stylebox_override("normal", style)
+		_interaction_choices.add_child(choice)
+	_interaction_choices.visible = not endings.is_empty()
+	var action: String = "Закрыть" if discovery else ("Активировать" if stage.action == "use" else "Продолжить")
+	_interaction_key.text = "E   %s" % action if endings.is_empty() else ""
+	_interaction_key.visible = endings.is_empty()
+	interaction_panel.show()
+	_update_hint_visibility()
+
+func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or not interaction_panel or not interaction_panel.visible:
+		return
+	var choice_count := _interaction_choices.get_child_count()
+	if event.is_action_pressed("interact"):
+		get_viewport().set_input_as_handled()
+		if choice_count == 0:
+			_resolve_interaction(-1)
+	elif choice_count > 0 and event is InputEventKey and event.pressed and not event.echo:
+		var choice := int(event.physical_keycode if event.physical_keycode != 0 else event.keycode) - KEY_1
+		if choice >= 0 and choice < choice_count:
+			get_viewport().set_input_as_handled()
+			_resolve_interaction(choice)
+
+func _resolve_interaction(choice: int) -> void:
+	var advance := _interaction_step >= 0 and _interaction_step == AppState.story_step and not AppState.story_completed()
+	if advance and _interaction_action == "use" and is_instance_valid(player) and is_instance_valid(world_builder):
+		var target := world_builder.story_position(_interaction_step)
+		if player.global_position.distance_to(target) > player.ray.target_position.length() + 0.85:
+			_close_interaction()
+			show_toast("Подойди ближе, чтобы активировать")
+			return
+	_close_interaction()
 	if advance:
 		AppState.advance_story(choice)
 
+func _close_interaction() -> void:
+	_interaction_action = ""
+	_interaction_step = -1
+	interaction_panel.hide()
+	for choice in _interaction_choices.get_children():
+		_interaction_choices.remove_child(choice)
+		choice.queue_free()
+	_update_hint_visibility()
+
 func set_pause(value: bool) -> void:
 	pause_overlay.visible = value
+	interaction_panel.visible = not value and not _interaction_action.is_empty()
+	_update_hint_visibility()
 
 func is_paused() -> bool:
 	return pause_overlay.visible
@@ -188,11 +249,15 @@ func is_paused() -> bool:
 func freeze_for_victory(seconds: float) -> void:
 	timer_frozen = true
 	timer_label.text = "◷  %s" % UIFactory.format_time(seconds)
+	_close_interaction()
 	set_interaction_hint("")
 
 func set_interaction_hint(text: String) -> void:
 	hint_label.text = text
-	hint_label.visible = not text.is_empty()
+	_update_hint_visibility()
+
+func _update_hint_visibility() -> void:
+	hint_label.visible = not hint_label.text.is_empty() and not interaction_panel.visible and not is_paused()
 
 func show_toast(text: String) -> void:
 	if toast_label == null:

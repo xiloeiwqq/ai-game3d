@@ -5,6 +5,8 @@ var showcase: Node3D
 var camera: Camera3D
 var active := true
 var time := 0.0
+var _world_environment: WorldEnvironment
+var _preview_environment: Environment
 
 func _ready() -> void:
 	var env := Environment.new()
@@ -17,9 +19,9 @@ func _ready() -> void:
 	env.fog_enabled = true
 	env.fog_light_color = Color("102e48")
 	env.fog_density = 0.018
-	var world_env := WorldEnvironment.new()
-	world_env.environment = env
-	add_child(world_env)
+	_preview_environment = env
+	_world_environment = WorldEnvironment.new()
+	add_child(_world_environment)
 	var moon := DirectionalLight3D.new()
 	moon.rotation_degrees = Vector3(-48, -34, 0)
 	moon.light_color = Color("a8d8ff")
@@ -55,7 +57,7 @@ func _ready() -> void:
 	camera.fov = 58
 	add_child(camera)
 	camera.look_at(Vector3(7.5, 1.5, -1.8))
-	camera.current = true
+	set_active(active)
 
 func _add_object(resource_id: String, position_value: Vector3, rotation_y: float) -> void:
 	var node := Node3D.new()
@@ -68,6 +70,9 @@ func set_active(value: bool) -> void:
 	active = value
 	visible = value
 	set_process(value)
+	# A hidden WorldEnvironment still applies to the viewport.
+	if _world_environment:
+		_world_environment.environment = _preview_environment if value else null
 	if camera:
 		camera.current = value
 

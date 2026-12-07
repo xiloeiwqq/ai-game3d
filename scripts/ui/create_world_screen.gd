@@ -7,14 +7,13 @@ signal about_requested
 
 const Figma := preload("res://scripts/ui/figma_ui.gd")
 const AssetControls := preload("res://scripts/ui/asset_controls.gd")
+const EXAMPLES := {
+	"Волшебный лес": "Создай волшебный лес 50 × 50 м на рассвете: 80 деревьев, три деревянных домика с интерьерами, светящиеся грибы, пеньки и зайцы. Собери три лесных кристалла. Затем поговори с лесником Мироном в домике.",
+	"Остров с маяком посреди моря": "Создай скалистый остров 50 × 50 м посреди моря. Прочитай журнал радиста, включи маяк и поговори со смотрительницей, которая подтвердит, что судно получило сигнал.",
+	"Пирамида в пустыне": "Создай каменную пирамиду 50 × 50 м вместе с окружающей пустыней и дюнами. Активируй рычаг снаружи, чтобы поднять закрытые ворота пирамиды. Западный вход ведёт в две комнаты. Затем прочитай надпись в дальней комнате."
+}
 const SIZES := ["small", "medium", "large", "custom"]
 const THEMES := ["auto", "fantasy_forest", "abandoned_castle", "mars_station", "ancient_temple", "ice_cave"]
-const EXAMPLES := {
-	"Волшебный лес": "Создай волшебный лес с высокими деревьями, светящимися грибами и старым домом лесника. Внутри оставь записку о тропе к озеру. Свободное исследование.",
-	"Остров с маяком посреди моря": "Создай скалистый остров посреди моря. Прочитай журнал радиста, включи маяк и поговори со смотрительницей, которая подтвердит, что судно получило сигнал.",
-	"Пирамида в пустыне": "Создай каменную пирамиду среди песчаных дюн. Игрок входит с запада, читает надпись в дальней комнате и ищет проходимый путь к выходу."
-}
-
 var description_edit: TextEdit
 var theme_select: OptionButton
 var theme_controls: VBoxContainer
@@ -25,6 +24,8 @@ var api_note: Label
 var error_label: Label
 var ai_available := false
 var free_generation := false
+var preferred_mode := 0
+var api_connection_note := ""
 var page_scroll: ScrollContainer
 var page_margin: MarginContainer
 var content: VBoxContainer
@@ -34,10 +35,14 @@ var subtitle: Label
 var hint: Label
 var footer_gap: Control
 var generate_button: Button
+var rules_overlay: ColorRect
 var rules_panel: PanelContainer
 var rules_button: Button
+var rules_scroll: ScrollContainer
+var rules_details: VBoxContainer
+var rules_content: VBoxContainer
+var rules_error: Label
 var rule_options: BoxContainer
-var rules_open := false
 var asset_controls: AssetControls
 
 func _ready() -> void:
@@ -78,14 +83,19 @@ func _ready() -> void:
 	content.add_child(chips)
 	for example in EXAMPLES:
 		var chip := Figma.button(example, 47, 22, Figma.PANEL, true, 20, 300)
+		chip.name = "Example_" + str(EXAMPLES.keys().find(example))
+		chip.tooltip_text = "Вставить пример, чтобы отредактировать его перед генерацией"
 		chip.pressed.connect(_fill_example.bind(EXAMPLES[example]))
 		chips.add_child(chip)
+	rules_button = Figma.button("Правила генерации", 47, 20, Figma.PANEL.lightened(0.08), true, 20)
+	rules_button.name = "GenerationRulesButton"
+	rules_button.pressed.connect(_open_rules)
+	chips.add_child(rules_button)
 
 	error_label = Figma.label("", 17, Color("ffa98e"))
 	error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	error_label.hide()
 	content.add_child(error_label)
-	_build_rules(content)
 
 	footer_gap = _spacer(content, 30)
 	var footer := HFlowContainer.new()
@@ -104,6 +114,7 @@ func _ready() -> void:
 	quit.pressed.connect(func(): get_tree().quit())
 	footer.add_child(quit)
 
+	_build_rules()
 	resized.connect(_apply_responsive_layout)
 	_apply_responsive_layout()
 	_update_api_ui()
@@ -113,7 +124,6 @@ func _build_prompt() -> void:
 	description_edit.name = "DescriptionEdit"
 	description_edit.tooltip_text = "Описание мира"
 	description_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	description_edit.custom_minimum_size.y = 68
 	description_edit.placeholder_text = "Например: Создай заброшенный замок в тёмном лесу..."
 	description_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	description_edit.add_theme_font_override("font", Figma.font(300))
@@ -131,31 +141,57 @@ func _build_prompt() -> void:
 	generate_button = Figma.button("Создать мир", 68, 34, Figma.ORANGE, false, 10, 600)
 	generate_button.name = "GenerateButton"
 	generate_button.custom_minimum_size.x = 270
+	generate_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	generate_button.pressed.connect(_submit)
 	main_layout.add_child(generate_button)
 
-func _build_rules(parent: VBoxContainer) -> void:
-	rules_button = Figma.button("Правила генерации  ▾", 36, 18, Figma.PANEL, true)
-	rules_button.name = "GenerationRulesButton"
-	rules_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	rules_button.toggle_mode = true
-	rules_button.toggled.connect(_set_rules_open)
-	parent.add_child(rules_button)
+func _build_rules() -> void:
+	rules_overlay = ColorRect.new()
+	rules_overlay.name = "GenerationRulesModal"
+	rules_overlay.color = Color(0, 0, 0, 0.67)
+	rules_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	UIFactory.full_rect(rules_overlay)
+	rules_overlay.hide()
+	add_child(rules_overlay)
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UIFactory.full_rect(center)
+	rules_overlay.add_child(center)
 
 	rules_panel = PanelContainer.new()
 	rules_panel.name = "GenerationRules"
-	rules_panel.hide()
-	rules_panel.add_theme_stylebox_override("panel", Figma.style(Figma.PANEL, 10, true, 16, 13))
-	parent.add_child(rules_panel)
-	var details := VBoxContainer.new()
-	details.add_theme_constant_override("separation", 8)
-	rules_panel.add_child(details)
+	rules_panel.add_theme_stylebox_override("panel", Figma.style(Figma.PANEL, 14, true, 22, 18))
+	center.add_child(rules_panel)
+	rules_content = VBoxContainer.new()
+	rules_content.add_theme_constant_override("separation", 14)
+	rules_panel.add_child(rules_content)
+	var header := HBoxContainer.new()
+	rules_content.add_child(header)
+	var title := Figma.label("Правила генерации", 28, Figma.TEXT, 600)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var close := Figma.button("×", 38, 22)
+	close.tooltip_text = "Закрыть правила"
+	close.pressed.connect(_close_rules)
+	header.add_child(close)
+
+	rules_scroll = ScrollContainer.new()
+	rules_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rules_scroll.follow_focus = true
+	rules_content.add_child(rules_scroll)
+	rules_details = VBoxContainer.new()
+	rules_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rules_details.add_theme_constant_override("separation", 10)
+	rules_scroll.add_child(rules_details)
+	rules_details.minimum_size_changed.connect(_fit_rules_modal)
 	rule_options = BoxContainer.new()
 	rule_options.add_theme_constant_override("separation", 12)
-	details.add_child(rule_options)
+	rules_details.add_child(rule_options)
 
 	mode_select = _option(rule_options, "Режим", ["ИИ", "Офлайн"])
-	mode_select.item_selected.connect(func(_index): _update_rules())
+	mode_select.item_selected.connect(func(index):
+		preferred_mode = index
+		_update_rules())
 	size_select = _option(rule_options, "Размер карты", ["Маленький", "Средний", "Большой", "Свой размер"])
 	size_select.select(1)
 	size_select.item_selected.connect(func(_index): _update_rules())
@@ -170,37 +206,54 @@ func _build_rules(parent: VBoxContainer) -> void:
 	dimensions_edit.placeholder_text = "Ширина × глубина, например 512 × 256"
 	dimensions_edit.add_theme_font_override("font", Figma.font())
 	dimensions_edit.add_theme_stylebox_override("normal", Figma.style(Figma.PANEL, 8, true))
+	dimensions_edit.text_changed.connect(func(_text): rules_error.hide())
 	dimensions_edit.text_submitted.connect(func(_text): _submit())
-	details.add_child(dimensions_edit)
+	rules_details.add_child(dimensions_edit)
+	rules_error = Figma.label("", 16, Color("ffa98e"))
+	rules_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rules_error.hide()
+	rules_details.add_child(rules_error)
 
 	asset_controls = AssetControls.new()
-	details.add_child(asset_controls)
-
-	var footer := HBoxContainer.new()
-	details.add_child(footer)
+	rules_details.add_child(asset_controls)
 	api_note = Figma.label("", 16, Figma.MUTED)
-	api_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	api_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	footer.add_child(api_note)
+	rules_details.add_child(api_note)
+
+	var footer := HFlowContainer.new()
+	footer.add_theme_constant_override("h_separation", 8)
+	footer.add_theme_constant_override("v_separation", 6)
+	rules_content.add_child(footer)
 	var history := SaveService.load_descriptions()
 	if not history.is_empty():
 		var previous := Figma.button("Последнее описание", 33, 15)
-		previous.pressed.connect(_fill_example.bind(str(history[0])))
+		previous.pressed.connect(func():
+			_close_rules()
+			_fill_example(str(history[0])))
 		footer.add_child(previous)
 	var about := Figma.button("Об игре", 33, 15)
-	about.pressed.connect(func(): about_requested.emit())
+	about.pressed.connect(func():
+		_close_rules()
+		about_requested.emit())
 	footer.add_child(about)
+	var done := Figma.button("Готово", 33, 16, Figma.ORANGE, false)
+	done.name = "GenerationRulesDoneButton"
+	done.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	done.pressed.connect(_close_rules)
+	footer.add_child(done)
 
-func set_api_available(value: bool, generated_geometry := false) -> void:
+func set_api_available(value: bool, generated_geometry := false, note := "") -> void:
 	ai_available = value
 	free_generation = generated_geometry
+	api_connection_note = note
 	if mode_select:
 		_update_api_ui()
 
 func restore(description: String, options: Dictionary) -> void:
 	description_edit.text = description
 	if not options.is_empty():
-		mode_select.select(0 if ai_available and options.get("mode") == "ai" else 1)
+		preferred_mode = 0 if options.get("mode") == "ai" else 1
+		mode_select.select(preferred_mode)
 		size_select.select(maxi(0, SIZES.find(options.get("size", "medium"))))
 		theme_select.select(maxi(0, THEMES.find(options.get("theme", "auto"))))
 		var dimensions = options.get("dimensions")
@@ -212,7 +265,7 @@ func restore(description: String, options: Dictionary) -> void:
 	asset_controls.restore(options)
 
 func draft_options() -> Dictionary:
-	var use_ai := mode_select.selected == 0 and ai_available
+	var use_ai := preferred_mode == 0
 	var options := {
 		"mode": "ai" if use_ai else "offline",
 		"theme": "auto" if use_ai and free_generation else THEMES[theme_select.selected],
@@ -235,6 +288,9 @@ func _option(parent: BoxContainer, caption: String, items: Array) -> OptionButto
 	option.add_theme_stylebox_override("normal", Figma.style(Figma.PANEL, 8, true))
 	option.add_theme_stylebox_override("hover", Figma.style(Figma.PANEL.lightened(0.13), 8, true))
 	option.add_theme_stylebox_override("pressed", Figma.style(Figma.PANEL, 8, true))
+	var focus := Figma.style(Color.TRANSPARENT, 8, true)
+	focus.border_color = Figma.LIME
+	option.add_theme_stylebox_override("focus", focus)
 	var popup := option.get_popup()
 	popup.add_theme_font_override("font", Figma.font())
 	popup.add_theme_stylebox_override("panel", Figma.style(Figma.PANEL, 8, true))
@@ -260,13 +316,31 @@ func _prompt_input(event: InputEvent) -> void:
 		description_edit.accept_event()
 		_submit()
 
-func _set_rules_open(value: bool) -> void:
-	rules_open = value
-	rules_button.set_pressed_no_signal(value)
-	rules_button.text = "Правила генерации  ▴" if value else "Правила генерации  ▾"
-	rules_panel.visible = value
-	if value:
-		page_scroll.ensure_control_visible.call_deferred(rules_panel)
+func _open_rules() -> void:
+	if rules_overlay.visible:
+		return
+	page_scroll.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	rules_overlay.show()
+	_fit_rules_modal()
+	mode_select.grab_focus()
+
+func _close_rules() -> void:
+	rules_overlay.hide()
+	rules_error.hide()
+	page_scroll.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	rules_button.grab_focus()
+
+func _input(event: InputEvent) -> void:
+	if rules_overlay.visible and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		_close_rules()
+
+func _fit_rules_modal() -> void:
+	var width := minf(690.0, size.x - 32.0)
+	rules_panel.custom_minimum_size.x = width
+	rule_options.vertical = width < 540.0
+	var frame_height := rules_panel.get_combined_minimum_size().y - rules_scroll.custom_minimum_size.y
+	rules_scroll.custom_minimum_size.y = minf(rules_details.get_combined_minimum_size().y, maxf(60.0, size.y - frame_height - 32.0))
 
 func _apply_responsive_layout() -> void:
 	if not page_margin:
@@ -280,7 +354,6 @@ func _apply_responsive_layout() -> void:
 	content.add_theme_constant_override("separation", 10 if narrow else 13)
 	main_layout.vertical = narrow
 	main_layout.add_theme_constant_override("separation", 10 if narrow else 16)
-	rule_options.vertical = size.x < 680.0
 	title_label.add_theme_font_size_override("font_size", clampi(roundi(size.x * 0.061), 34, 86))
 	title_label.add_theme_constant_override("line_spacing", -23 if narrow else -33)
 	subtitle.add_theme_font_size_override("font_size", 27 if narrow else 33)
@@ -288,43 +361,52 @@ func _apply_responsive_layout() -> void:
 	footer_gap.custom_minimum_size.y = 14 if narrow else 30
 	generate_button.custom_minimum_size = Vector2(0 if narrow else roundi(size.x * 0.211), 56 if narrow else 68)
 	description_edit.add_theme_font_size_override("font_size", 23 if narrow else 28)
+	var padding := description_edit.get_theme_stylebox("normal").get_minimum_size().y
+	description_edit.custom_minimum_size.y = description_edit.get_line_height() * 3 + padding
+	_fit_rules_modal()
 
 func _update_api_ui() -> void:
 	mode_select.set_item_disabled(0, not ai_available)
-	mode_select.select(0 if ai_available else 1)
+	mode_select.select(preferred_mode)
 	_update_rules()
 
 func _update_rules() -> void:
 	var use_ai := mode_select.selected == 0
 	theme_controls.visible = not (use_ai and free_generation)
 	dimensions_edit.visible = size_select.selected == 3
+	rules_error.hide()
 	if not ai_available:
-		api_note.text = "ИИ недоступен. Мир будет создан офлайн."
+		api_note.text = api_connection_note if not api_connection_note.is_empty() else "ИИ недоступен. Проверь подключение или выбери офлайн-режим."
 	elif not use_ai:
 		api_note.text = "Мир создаст офлайн-алгоритм."
 	else:
-		api_note.text = "Описание будет отправлено подключённой модели."
+		api_note.text = api_connection_note if not api_connection_note.is_empty() else "Описание будет отправлено подключённой модели."
 
 func _submit() -> void:
 	var text := description_edit.text.strip_edges()
-	if text.length() < 12:
-		_show_error("Добавь описание мира длиной от 12 символов.")
+	if text.is_empty():
+		if rules_overlay.visible:
+			_close_rules()
+		_show_error("Опиши мир, который хочешь создать.")
 		description_edit.grab_focus()
 		return
 	var options := draft_options()
+	if options.mode == "ai" and not ai_available:
+		if rules_overlay.visible:
+			_close_rules()
+		_show_error(api_connection_note if not api_connection_note.is_empty() else "Модель ИИ недоступна. Запусти Ollama и вернись в окно игры.")
+		return
 	if size_select.selected == 3:
 		var dimensions: Vector2i = options.dimensions
 		if dimensions == Vector2i.ZERO:
-			_set_rules_open(true)
-			_show_error("Укажи ширину и глубину в клетках, например 512 × 256.")
-			dimensions_edit.grab_focus()
+			_show_dimensions_error("Укажи ширину и глубину в клетках, например 512 × 256.")
 			return
 		if (not free_generation or options.mode != "ai") and mini(dimensions.x, dimensions.y) < WorldValidator.MIN_MAP:
-			_set_rules_open(true)
-			_show_error("В этом режиме каждая сторона должна быть от 12 клеток.")
-			dimensions_edit.grab_focus()
+			_show_dimensions_error("В этом режиме каждая сторона должна быть от 12 клеток.")
 			return
 	error_label.hide()
+	if rules_overlay.visible:
+		_close_rules()
 	generate_requested.emit(text, options)
 
 func _read_dimensions() -> Vector2i:
@@ -342,3 +424,10 @@ func _read_dimensions() -> Vector2i:
 func _show_error(text: String) -> void:
 	error_label.text = text
 	error_label.show()
+
+func _show_dimensions_error(text: String) -> void:
+	error_label.hide()
+	rules_error.text = text
+	rules_error.show()
+	_open_rules()
+	dimensions_edit.grab_focus()

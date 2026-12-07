@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 const folder = process.argv[2] ?? 'build/world-benchmark-r4';
 const prompts = JSON.parse(readFileSync(new URL('./world_benchmark_prompts.json', import.meta.url), 'utf8'));
+const buildings = ['building', 'station', 'tower', 'observatory', 'greenhouse', 'market', 'pyramid', 'castle'];
 
 const box = (form) => ({ x: form.x, z: form.z, right: form.x + form.w, bottom: form.z + form.d });
 const inside = (point, form, margin = 0) => point && form && point.x >= form.x + margin && point.z >= form.z + margin
@@ -37,6 +38,7 @@ function evaluate(id, world) {
       const water = basin && box(basin);
       Object.assign(check, {
         'Свободная прогулка': free(world),
+        'Дневное освещение': world.environment.time === 'day',
         'Бирюзовая лагуна и голубое небо': basin && blue(sky) && (() => {
           const [r, g, b] = rgb(basin.color);
           return g > r * 1.16 && b > r * 1.16;
@@ -114,6 +116,7 @@ function evaluate(id, world) {
     case 8:
       Object.assign(check, {
         'Северный вход, две складские комнаты': storage?.interior.entrance === 'north' && storage.interior.layout === 'rooms',
+        'Свет раннего утра': world.environment.time === 'dawn',
         'Записка о погрузке в дальней комнате': note(world)?.room === 'back' && inside(note(world), storage, 1) && hasText(note(world), /погруз/),
         'Длинный деревянный настил на улице': forms.some((form) => form.surface === 'wood' && form.h <= 0.15 && Math.max(form.w, form.d) >= 4 && !inside(form, storage)),
       });
@@ -166,7 +169,7 @@ function evaluate(id, world) {
       const gate = forms.find((form) => form.interior?.gate_after === 2);
       Object.assign(check, {
         'Страж, отдельный рычаг, картограф': sameActions(story, ['talk', 'use', 'talk']) && hasText(stages[0]?.target, /страж/) && hasText(stages[1]?.target, /рычаг/) && hasText(stages[2]?.target, /картограф/),
-        'Каменный двор с воротами, картограф за ними': gate?.surface === 'stone' && !inside(world.story_points[0], gate) && !inside(world.story_points[1], gate) && inside(world.story_points[2], gate, 1),
+        'Каменный замок с воротами, картограф за ними': gate?.shape === 'castle' && gate.surface === 'stone' && !inside(world.story_points[0], gate) && !inside(world.story_points[1], gate) && inside(world.story_points[2], gate, 1),
       });
       break;
     }
@@ -175,6 +178,64 @@ function evaluate(id, world) {
         'Свободная прогулка': free(world),
         'Каменная двухэтажная обсерватория и записка наверху': floors?.shape === 'observatory' && floors.surface === 'stone' && note(world)?.floor === 2 && inside(note(world), floors, 1) && hasText(note(world), /астроном/),
         'Тёмное небо и серые скалы': bright(sky) < 100 && forms.some((form) => form.shape === 'boulder' && form.surface === 'stone'),
+      });
+      break;
+    case 16:
+      Object.assign(check, {
+        'Море окружает остров': forms.some((f) => f.shape === 'island_sea' && f.surface === 'water' && f.w === world.map.width && f.d === world.map.depth),
+        'На острове видны скалы и маяк': forms.some((f) => f.shape === 'boulder') && forms.some((f) => f.shape === 'tower'),
+        'Нет постороннего здания': !forms.some((f) => (buildings.includes(f.shape) && f.shape !== 'tower') || f.interior),
+        'Журнал, включение маяка и подтверждение сигнала': sameActions(story, ['read', 'use', 'talk']) && hasText(stages.at(-1)?.text, /сигнал/) && hasText(stages.at(-1)?.text, /судно|судном|корабл/),
+      });
+      break;
+    case 17:
+      Object.assign(check, {
+        'Несколько сосен и фиолетовые грибы': forms.filter((f) => f.shape === 'pine').length >= 3 && forms.some((f) => f.shape === 'mushroom' && rgb(f.color)[0] > rgb(f.color)[1] && rgb(f.color)[2] > rgb(f.color)[1]),
+        'Рассвет в лесу без построек': world.environment.time === 'dawn' && !forms.some((f) => buildings.includes(f.shape) || f.shape === 'canopy'),
+      });
+      break;
+    case 18:
+      Object.assign(check, {
+        'Ночная равнина с фиолетовыми кристаллами': world.environment.time === 'night' && forms.filter((f) => f.shape === 'crystal' && rgb(f.color)[0] > rgb(f.color)[1] && rgb(f.color)[2] > rgb(f.color)[1]).length >= 3,
+        'Нет построек': !forms.some((f) => buildings.includes(f.shape) || f.shape === 'canopy'),
+      });
+      break;
+    case 19:
+      Object.assign(check, {
+        'Один деревянный дом с южным входом': forms.filter((f) => f.shape === 'building').length === 1 && forms.some((f) => f.shape === 'building' && f.surface === 'wood' && f.interior?.entrance === 'south'),
+        'Высокие деревья у дома': forms.filter((f) => ['tree', 'pine'].includes(f.shape) && f.h >= 3).length >= 3,
+      });
+      break;
+    case 20:
+      Object.assign(check, {
+        'В долине нет помещений и построек': forms.every((form) => !form.interior && !buildings.includes(form.shape)),
+        'Долина подходит для свободной прогулки': free(world) && forms.some((form) => form.shape === 'pine'),
+      });
+      break;
+    case 21:
+      Object.assign(check, {
+        'Вид на дом снаружи без комнат или этажей для игрока': forms.filter((form) => form.shape === 'building').length === 1 && forms.every((form) => !form.interior),
+        'Виден берег и доступна свободная прогулка': basin && free(world),
+      });
+      break;
+    case 22:
+      Object.assign(check, {
+        'Одна пирамида с западным входом и двумя камерами': forms.filter((form) => form.shape === 'pyramid').length === 1 && forms.some((form) => form.shape === 'pyramid' && form.interior?.entrance === 'west' && form.interior.layout === 'rooms'),
+        'У пирамиды только запрошенная архитектура': forms.every((form) => !buildings.includes(form.shape) || form.shape === 'pyramid'),
+        'Есть проходимый маршрут к выходу': world.exit && !story,
+        'В дальней камере есть надпись': (world.discoveries ?? []).some((entry) => entry.room === 'back' && entry.display === 'inscription' && entry.text.length > 0),
+      });
+      break;
+    case 23:
+      Object.assign(check, {
+        'Ворота и вход на тропу не требуют комнаты': forms.every((form) => !form.interior && !buildings.includes(form.shape)),
+        'Прогулка без сюжета': free(world),
+      });
+      break;
+    case 24:
+      Object.assign(check, {
+        'Одна пирамида снаружи без помещений': forms.filter((form) => form.shape === 'pyramid').length === 1 && forms.every((form) => !form.interior),
+        'Свободная прогулка': free(world),
       });
       break;
   }
@@ -196,16 +257,17 @@ const results = prompts.map((spec) => {
 const built = results.filter((result) => result.built && result.valid);
 const unique = new Set(built.map((result) => result.layout_fingerprint).filter(Boolean)).size;
 const passed = results.filter((result) => result.status === 'Пройдено').length;
+const models = [...new Set(results.map((result) => result.model).filter(Boolean))].join(', ');
 if (process.argv.includes('--failed-ids')) {
   console.log(results.filter((result) => result.status !== 'Пройдено').map((result) => result.id).join(' '));
   process.exit(0);
 }
 const lines = [
-  '# Проверка генерации на 15 промптах',
+  `# Проверка генерации на ${prompts.length} промптах`,
   '',
-  'Модель — Qwen3.5 9B в Ollama. Настройки — малая карта, низкая плотность, обычная сложность.',
+  `Модель — ${models || 'нет данных'}. Для сценариев 16–19 и 22 использованы стандартные настройки конструктора. Для остальных сценариев — малая карта и низкая плотность.`,
   '',
-  `Собрано миров — ${built.length}/15. Уникальных планировок — ${unique}. Сценариев с пройденными проверками — ${passed}/15.`,
+  `Собрано миров — ${built.length}/${prompts.length}. Уникальных планировок — ${unique}. Сценариев с пройденными проверками — ${passed}/${prompts.length}.`,
   '',
   'Сравнение планировок учитывает размеры карты, координаты и формы геометрии, а также параметры интерьеров. Сюжет и содержание проверяются отдельно.',
 ];
@@ -216,6 +278,7 @@ for (const result of results) {
   lines.push('', `## ${String(result.id).padStart(2, '0')} ${result.label}`, '', result.prompt, '', `**${result.status}.**`);
   if (result.runtime?.gate) lines.push('', 'Физическая проверка Godot: проход закрыт до рычага и открыт после него.');
   if (result.runtime?.stairs) lines.push('', 'Физическая проверка Godot: персонаж пешком выходит на второй этаж.');
+  if (result.runtime?.pyramid_entry) lines.push('', 'Физическая проверка Godot: персонаж проходит через прорезь западной грани пирамиды в первую камеру.');
   if (result.runtime?.exit_unlock) lines.push('', 'Физическая проверка Godot: выход активируется после сбора всех предметов.');
   if (result.runtime?.sister) lines.push('', 'Проверка сцены Godot: сестра существует как NPC и открывает диалог на своём этапе.');
   if (result.failed.length) lines.push('', ...result.failed.map((item) => '- ' + item.replace(/\s+/g, ' ')));

@@ -109,7 +109,7 @@ static func _decode_model(bytes: PackedByteArray) -> Dictionary:
 	var scene := document.generate_scene(state) as Node3D
 	if scene == null:
 		return {}
-	var bounds := _bounds(scene, Transform3D.IDENTITY)
+	var bounds := mesh_bounds(scene)
 	if not bounds.position.is_finite() or not bounds.size.is_finite() or not bounds.has_surface():
 		scene.free()
 		return {}
@@ -129,13 +129,15 @@ static func _has_external_uri(value: Variant) -> bool:
 				return true
 	return false
 
-static func _bounds(node: Node, parent_transform: Transform3D) -> AABB:
+static func mesh_bounds(node: Node, parent_transform := Transform3D.IDENTITY, visible_only := false) -> AABB:
 	var transform := parent_transform
 	if node is Node3D:
+		if visible_only and not node.visible:
+			return AABB()
 		transform *= node.transform
 	var bounds: AABB = transform * node.get_aabb() if node is MeshInstance3D and node.mesh else AABB()
 	for child in node.get_children():
-		var extent := _bounds(child, transform)
+		var extent := mesh_bounds(child, transform, visible_only)
 		if extent.has_surface():
 			bounds = bounds.merge(extent) if bounds.has_surface() else extent
 	return bounds

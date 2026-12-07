@@ -93,7 +93,9 @@
           "type": "number",
           "minimum": 0.15,
           "maximum": 1.8
-        }
+        },
+        "time": {"enum": ["day", "dawn", "dusk", "night"]},
+        "ground_material": {"enum": ["forest", "sand", "snow", "terrain"]}
       }
     },
     "player_start": {
@@ -147,10 +149,36 @@
               "greenhouse",
               "ring",
               "boulder",
+              "tree",
+              "pine",
+              "mushroom",
+              "crystal",
+              "island_sea",
               "canopy",
               "tower",
-              "observatory"
+              "observatory",
+              "pyramid",
+              "castle",
+              "stump",
+              "rabbit",
+              "dune",
+              "crab",
+              "alpaca",
+              "bull",
+              "cow",
+              "deer",
+              "donkey",
+              "fox",
+              "horse",
+              "white_horse",
+              "husky",
+              "shiba_inu",
+              "stag",
+              "wolf"
             ]
+          },
+          "animal_action": {
+            "enum": ["idle", "walk", "run", "eat"]
           },
           "x": {
             "type": "integer",
@@ -225,7 +253,10 @@
                       "hall",
                       "archive",
                       "workshop",
-                      "storage"
+                      "storage",
+                      "living",
+                      "bedroom",
+                      "kitchen"
                     ]
                   }
                 }
@@ -333,7 +364,8 @@
               "front",
               "back"
             ]
-          }
+          },
+          "display": {"enum": ["inscription"]}
         }
       }
     }

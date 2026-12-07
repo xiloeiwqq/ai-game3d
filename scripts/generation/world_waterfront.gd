@@ -1,5 +1,9 @@
 extends RefCounted
 
+const ModelPlacement := preload("res://scripts/generation/generated_model_placement.gd")
+const Spatial := preload("res://scripts/generation/world_spatial_relations.gd")
+const Animals := preload("res://scripts/generation/builtin_animals.gd")
+
 # Keep the model's basin and boardwalk anchors, then fit them to a usable shoreline.
 static func apply(forms: Array, bounds: Vector2i, requirements: Dictionary) -> void:
 	if bounds.x < 4 or bounds.y < 4:
@@ -55,6 +59,81 @@ static func apply(forms: Array, bounds: Vector2i, requirements: Dictionary) -> v
 		if (option.get_center() - requested).length_squared() < (bank.get_center() - requested).length_squared():
 			bank = option
 	_place_flat(deck, bank, "wood", 0.075)
+
+static func keep_beach_accessible(world: Dictionary, bounds: Vector2i) -> void:
+	var water := _beach_water(world.forms)
+	if water.is_empty():
+		return
+	var map := Rect2i(Vector2i.ZERO, bounds)
+	var obstacles: Array[Rect2i] = []
+	var animals: Array[Dictionary] = []
+	for form in world.forms:
+		if not form is Dictionary or not _has_coordinates(form):
+			continue
+		var footprint := Spatial.area(form)
+		if form.shape == "crab" or (_needs_dry_shore(form) and _touches_water(footprint, water)):
+			animals.append(form)
+		elif form.get("solid", false) or form.has("model"):
+			obstacles.append(footprint)
+	var start = world.get("player_start")
+	if start is Dictionary and start.has_all(["x", "z"]):
+		var origin := Vector2i(int(start.x), int(start.z))
+		var footprint := Rect2i(origin, Vector2i.ONE)
+		if _touches_water(footprint, water):
+			animals.push_front(start)
+		elif map.has_point(origin):
+			obstacles.append(footprint)
+	for marker in animals:
+		var origin := Vector2i(int(marker.x), int(marker.z))
+		var size := Spatial.area(marker).size if marker.has("model") else Vector2i.ONE
+		var shore := water[0].grow(3 + maxi(size.x, size.y) - 1).intersection(map)
+		var chosen := Vector2i(-1, -1)
+		var distance := INF
+		for z in range(shore.position.y, shore.end.y):
+			for x in range(shore.position.x, shore.end.x):
+				var cell := Vector2i(x, z)
+				var candidate := Rect2i(cell, size)
+				if not map.encloses(candidate) or _touches_water(candidate, water) or obstacles.any(func(area): return area.intersects(candidate)):
+					continue
+				var candidate_distance := cell.distance_squared_to(origin)
+				if candidate_distance < distance:
+					distance = candidate_distance
+					chosen = cell
+		if chosen.x >= 0:
+			if marker.has("model"):
+				ModelPlacement.move_form(world, marker, chosen)
+			else:
+				marker.x = chosen.x
+				marker.z = chosen.y
+			obstacles.append(Rect2i(chosen, size))
+
+static func has_wet_beach_models(world: Dictionary) -> bool:
+	var water := _beach_water(world.forms)
+	for form in world.forms:
+		if not _needs_dry_shore(form):
+			continue
+		var footprint := Spatial.area(form)
+		var step := int(form.get("model", {}).get("interaction", 0)) - 1
+		if step >= 0 and step < world.get("story_points", []).size():
+			var point: Dictionary = world.story_points[step]
+			footprint.position = Vector2i(int(point.x), int(point.z))
+		if _touches_water(footprint, water):
+			return true
+	return false
+
+static func _needs_dry_shore(form: Dictionary) -> bool:
+	var model: Dictionary = form.get("model", {})
+	return form.get("shape") in Animals.KINDS or (model.get("kind") == "creature" and model.get("motion") not in ["swim", "fly"] and model.get("placement") != "inside" and form.get("relation", {}).get("kind") not in Spatial.INDOOR)
+
+static func _beach_water(forms: Array) -> Array[Rect2i]:
+	var seas: Array[Rect2i] = []
+	for form in forms:
+		if form is Dictionary and form.get("surface") == "water" and form.get("shape") != "island_sea" and _has_coordinates(form):
+			seas.append(Spatial.area(form))
+	return seas
+
+static func _touches_water(area: Rect2i, water: Array[Rect2i]) -> bool:
+	return water.any(func(sea): return sea.intersects(area))
 
 static func _first_surface(forms: Array, allowed: Array) -> Dictionary:
 	for form in forms:

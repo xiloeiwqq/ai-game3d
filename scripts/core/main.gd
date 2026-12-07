@@ -22,10 +22,17 @@ var last_description := ""
 var last_options: Dictionary = {}
 
 func _ready() -> void:
-	AppState.story_finished.connect(_finish_level)
+	AppState.story_finished.connect(func():
+		if not AppState.can_exit():
+			_finish_level())
+	AppState.collection_changed.connect(func(count: int, total: int):
+		if total > 0 and count == total and not AppState.has_story() and AppState.current_world.get("exit") == null:
+			_finish_level())
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	llm_service = LLMWorldService.new()
 	add_child(llm_service)
+	llm_service.configuration_changed.connect(_refresh_constructor_connection)
+	get_window().focus_entered.connect(_on_window_focus)
 	menu_preview = MenuPreview.new()
 	world_root.add_child(menu_preview)
 	show_create_world()
@@ -39,11 +46,21 @@ func show_create_world() -> void:
 	menu_preview.set_active(false)
 	var screen := CREATE_WORLD_SCENE.instantiate() as CreateWorldScreen
 	_set_screen(screen)
-	screen.set_api_available(llm_service.is_configured(), llm_service.uses_generated_geometry())
+	_refresh_constructor_connection()
 	screen.restore(last_description, last_options)
 	screen.settings_requested.connect(func(): _leave_constructor(screen, show_settings))
 	screen.about_requested.connect(func(): _leave_constructor(screen, show_about))
 	screen.generate_requested.connect(_on_generate_requested)
+	llm_service.refresh_local_connection()
+
+func _on_window_focus() -> void:
+	if current_screen is CreateWorldScreen:
+		llm_service.refresh_local_connection()
+
+func _refresh_constructor_connection() -> void:
+	var screen := current_screen as CreateWorldScreen
+	if screen:
+		screen.set_api_available(llm_service.is_configured(), llm_service.uses_generated_geometry(), llm_service.connection_note)
 
 func _leave_constructor(screen: CreateWorldScreen, open: Callable) -> void:
 	last_description = screen.description_edit.text
@@ -66,8 +83,11 @@ func show_about() -> void:
 func _on_generate_requested(description: String, options: Dictionary) -> void:
 	last_description = description
 	last_options = options.duplicate(true)
-	_start_generation_screen(description, str(options.get("mode", "offline")))
+	_start_generation_screen(description, _generation_mode())
 	_run_generation.call_deferred()
+
+func _generation_mode() -> String:
+	return str(last_options.get("mode", "offline"))
 
 func _start_generation_screen(description: String, mode: String) -> void:
 	var screen := GENERATION_SCENE.instantiate() as GenerationScreen
@@ -77,14 +97,14 @@ func _start_generation_screen(description: String, mode: String) -> void:
 	screen.retry_requested.connect(_retry_generation)
 
 func _retry_generation() -> void:
-	_start_generation_screen(last_description, str(last_options.get("mode", "offline")))
+	_start_generation_screen(last_description, _generation_mode())
 	_run_generation.call_deferred()
 
 func _run_generation() -> void:
 	var generation := current_screen as GenerationScreen
 	if generation == null:
 		return
-	var mode := str(last_options.get("mode", "offline"))
+	var mode := _generation_mode()
 	var world: Dictionary = {}
 	generation.set_stage(0, "Анализируем твою идею и параметры...")
 	await get_tree().create_timer(0.18).timeout
@@ -93,9 +113,11 @@ func _run_generation() -> void:
 			_generation_error("AI API не настроен. Игра не подменяет AI заранее подготовленным уровнем: настройте API или выберите офлайн-алгоритм.")
 			return
 		generation.set_stage(0, "Подключение к LLM API • %s" % llm_service.model)
+		var generation_ref: WeakRef = weakref(generation)
 		var update_status := func(status: String):
-			if is_instance_valid(generation) and generation == current_screen:
-				generation.set_stage(0, status)
+			var screen := generation_ref.get_ref() as GenerationScreen
+			if screen != null and screen == current_screen:
+				screen.set_stage(0, status)
 		llm_service.status_changed.connect(update_status)
 		var ai_result: Dictionary = await llm_service.generate_world(last_description, last_options)
 		llm_service.status_changed.disconnect(update_status)
@@ -114,7 +136,7 @@ func _run_generation() -> void:
 	generation.set_world_name(str(world.get("world_name", last_description)))
 	generation.set_stage(1, "План мира получен")
 	await get_tree().create_timer(0.14).timeout
-	generation.set_stage(2, "Карта %d×%d клеток" % [int(world.map.width), int(world.map.depth)])
+	generation.set_stage(2, "Карта %.1f × %.1f м" % [world.map.width * world.map.cell_size, world.map.depth * world.map.cell_size])
 	await get_tree().create_timer(0.14).timeout
 	generation.set_stage(3, "Проверяем границы, пересечения и маршруты BFS...")
 	var validation := WorldValidator.validate(world)
@@ -165,12 +187,11 @@ func _show_hud() -> void:
 	if world_instance and world_instance.player:
 		hud.player = world_instance.player
 		hud.world_builder = world_instance
-		hud.dialogue_toggled.connect(func(opened): world_instance.player.set_control_enabled(not opened))
 		world_instance.player.interaction_hint_changed.connect(hud.set_interaction_hint)
 		world_instance.player.set_control_enabled(true)
 
 func _toggle_pause() -> void:
-	if not gameplay_active or hud == null or hud.is_dialogue_open():
+	if not gameplay_active or hud == null:
 		return
 	var paused := not hud.is_paused()
 	hud.set_pause(paused)
@@ -181,7 +202,7 @@ func _on_exit_reached() -> void:
 	if not gameplay_active:
 		return
 	if not AppState.can_exit():
-		AppState.toast_requested.emit("Сначала собери оставшиеся предметы")
+		AppState.toast_requested.emit("Сначала выполни задание" if AppState.has_story() else "Сначала собери оставшиеся предметы")
 		return
 	_finish_level()
 

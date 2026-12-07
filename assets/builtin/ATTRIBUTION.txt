@@ -1,0 +1,39 @@
+Built-in world assets
+
+3D models by Quaternius, Stylized Nature MegaKit, CC0 1.0.
+https://quaternius.com/packs/stylizednaturemegakit.html
+The selected glTF models and their source textures are mirrored at
+https://github.com/tilakpatell/tilakverse-assets/tree/main/quaternius/stylized-nature-megakit
+The original license notice is in models/LICENSE-Quaternius.txt.
+
+Animated Knight, Mage and Rogue from KayKit Adventurers 1.0, Kay Lousberg, CC0 1.0.
+https://kaylousberg.itch.io/kaykit-adventurers
+https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/tree/672074b73ba276876a19e8816ecdc5241817ab47
+The original license notice is in characters/LICENSE.txt.
+
+Animated animals by Quaternius, Ultimate Animated Animal Pack (July 2021), CC0 1.0.
+https://quaternius.com/packs/ultimateanimatedanimals.html
+The 12 GLB conversions are from
+https://github.com/trebeljahr/quaternius-showcase/tree/0128ca510d653bb04d6d1e4885bd8890b5050b4f/public/glb/animals_pack
+
+Bookshelf, Table Round Small and Light Desk by Quaternius, Ultimate House Interior Pack, CC0 1.0.
+https://quaternius.com/packs/ultimatehomeinterior.html
+Bed Single, Chair 2, Chair 3, Kitchen Sink, Cabinet and Stool come from the same CC0 pack.
+Chest and Torch by Quaternius, Modular Dungeon Pack, CC0 1.0.
+https://quaternius.com/packs/medievaldungeon.html
+Barrel and Crate by Quaternius, Medieval Village Pack, CC0 1.0.
+https://quaternius.com/packs/medievalvillage.html
+The GLB conversions are from
+https://github.com/trebeljahr/quaternius-showcase/tree/0128ca510d653bb04d6d1e4885bd8890b5050b4f/public/glb
+
+Diffuse, OpenGL normal and ARM maps from Poly Haven, CC0 1.0.
+https://polyhaven.com/license
+https://polyhaven.com/a/forest_floor
+https://polyhaven.com/a/sand_01
+https://polyhaven.com/a/snow_02
+https://polyhaven.com/a/rocky_terrain_02
+https://polyhaven.com/a/rock_boulder_dry
+https://polyhaven.com/a/wood_planks_grey
+
+CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
